@@ -611,8 +611,8 @@ export class BLETransport {
         this.printerInfo.battery = value;
         break;
 
-      case 0x05: // Cover
-        value = data[2] === 0x98 ? 'open' : (data[2] === 0x99 ? 'closed' : 'unknown');
+      case 0x05: // Cover (0x98 = closed, 0x99 = open on Phomemo T02/M02 firmware)
+        value = data[2] === 0x99 ? 'open' : (data[2] === 0x98 ? 'closed' : 'unknown');
         field = 'cover';
         this.printerInfo.cover = value;
         break;

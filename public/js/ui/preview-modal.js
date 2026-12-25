@@ -239,7 +239,7 @@ export function createPreviewModal({
     }
   }
 
-  async function handleConfirmPrint() {
+  async function handleConfirmPrint({ ignoreWarning = false } = {}) {
     // Synchronous re-check & lock before any async work
     if (isPrinting || !frozenCanvas) return;
 
@@ -259,7 +259,7 @@ export function createPreviewModal({
       return;
     }
 
-    if (isCoverOpen(status) || isPaperEmpty(status)) {
+    if (!ignoreWarning && (isCoverOpen(status) || isPaperEmpty(status))) {
       playError();
       render();
       return;
@@ -734,21 +734,21 @@ export function createPreviewModal({
       connectBtn.addEventListener('click', handleConnectFromModal);
       footer.appendChild(connectBtn);
     } else if (hasWarning) {
-      const blockedBtn = document.createElement('button');
-      blockedBtn.type = 'button';
-      blockedBtn.className = 'btn btn--primary btn--large';
-      blockedBtn.disabled = true;
-      blockedBtn.dataset.action = 'confirm-print';
-      blockedBtn.innerHTML =
-        `<span class="btn__face">${icon('warning', 26)}<span>${coverOpen ? 'Close Lid' : 'Add Paper'}</span></span>`;
-      footer.appendChild(blockedBtn);
+      const overrideBtn = document.createElement('button');
+      overrideBtn.type = 'button';
+      overrideBtn.className = 'btn btn--tool btn--large';
+      overrideBtn.dataset.action = 'confirm-print-anyway';
+      overrideBtn.innerHTML =
+        `<span class="btn__face">${icon('printer', 24)}<span>Print Anyway</span></span>`;
+      overrideBtn.addEventListener('click', () => handleConfirmPrint({ ignoreWarning: true }));
+      footer.appendChild(overrideBtn);
     } else {
       const printBtn = document.createElement('button');
       printBtn.type = 'button';
       printBtn.className = 'btn btn--primary btn--hero btn--large';
       printBtn.dataset.action = 'confirm-print';
       printBtn.innerHTML = `<span class="btn__face">${icon('printer', 28)}<span>Print!</span></span>`;
-      printBtn.addEventListener('click', handleConfirmPrint);
+      printBtn.addEventListener('click', () => handleConfirmPrint());
       footer.appendChild(printBtn);
     }
 
