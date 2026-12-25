@@ -14,7 +14,7 @@ android {
         applicationId "com.maybalco.possumprint"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode Integer.parseInt(System.getenv("ANDROID_VERSION_CODE") ?: "100")
-        versionName(System.getenv("ANDROID_VERSION_NAME") ?: "1.0.0")
+        versionName(System.getenv("ANDROID_VERSION_NAME") ?: "1.1.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
@@ -27,7 +27,7 @@ android {
                 storeFile file(ksPath)
                 storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
                 keyAlias System.getenv("ANDROID_KEY_ALIAS")
-                keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                keyPassword(System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))
             }
         }
     }

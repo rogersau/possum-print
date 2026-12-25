@@ -21,7 +21,7 @@ Parents can install Possum Print directly onto an Android phone or tablet in und
 ## 2. Local Android & iOS Builds
 
 ### Prerequisites
-* **Node.js 22+** (`npm ci`)
+* **Node.js 24+** (`npm ci`)
 * **Android:** Android Studio (with Android SDK + JDK 21)
 * **iOS:** macOS with Xcode 16+ (Capacitor 9 uses Swift Package Manager by default; CocoaPods is only needed if a `Podfile` is present)
 

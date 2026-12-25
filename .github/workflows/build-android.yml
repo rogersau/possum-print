@@ -39,11 +39,19 @@ jobs:
       - name: Bundle native plugins & sync Capacitor Android
         run: npm run native:bundle && npx cap sync android
 
-      - name: Build Debug APK
-        working-directory: android
+      - name: Resolve Android version
+        id: version
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF_NAME#v}"
+          else
+            VERSION_NAME="${PKG_VERSION}-build.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Android versionCode=${VERSION_CODE}, versionName=${VERSION_NAME}"
 
       - name: Check optional release signing secrets
         id: signing
@@ -55,8 +63,18 @@ jobs:
             echo "ANDROID_KEYSTORE_BASE64 configured — building signed Release APK & AAB."
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "No ANDROID_KEYSTORE_BASE64 secret configured — publishing Debug APK."
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured — building Debug APK."
           fi
+
+      - name: Build Debug APK (unsigned repo fallback)
+        if: steps.signing.outputs.enabled != 'true'
+        working-directory: android
+        env:
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Build Signed Release APK & AAB
         if: steps.signing.outputs.enabled == 'true'
@@ -66,21 +84,52 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
         run: |
+          chmod +x gradlew
           KEYSTORE_PATH="$RUNNER_TEMP/possum-print-release.keystore"
           trap 'rm -f "$KEYSTORE_PATH"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
           KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
-          ./gradlew assembleRelease bundleRelease \
-            -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
-            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$KEY_PASS"
+
+          # Verify keystore readability & print public certificate fingerprint only
+          keytool -list -keystore "$KEYSTORE_PATH" \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEY_ALIAS"
+
+          ANDROID_KEYSTORE_PATH="$KEYSTORE_PATH" \
+          ANDROID_KEY_PASSWORD="$KEY_PASS" \
+            ./gradlew assembleRelease bundleRelease
+
+      - name: Verify Signed Release APK
+        if: steps.signing.outputs.enabled == 'true'
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Expected signed release APK at $APK, but it was not generated!"
+            ls -la android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK")
+          else
+            CERT_INFO=$(keytool -printcert -jarfile "$APK")
+          fi
+          echo "$CERT_INFO"
+          if echo "$CERT_INFO" | grep -qi "Android Debug"; then
+            echo "::error::APK is signed with Android Debug certificate instead of the release key!"
+            exit 1
+          fi
 
       - name: Prepare Android release artifacts
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
         run: |
           mkdir -p dist-android
-          if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
+          if [ "$SIGNING_ENABLED" = "true" ]; then
             cp android/app/build/outputs/apk/release/app-release.apk dist-android/possum-print-android.apk
             echo "Selected signed release APK."
           else
