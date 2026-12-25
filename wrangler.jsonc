@@ -1,0 +1,13 @@
+{
+  "name": "possum-print",
+  "compatibility_date": "2026-12-25",
+  "assets": {
+    "directory": "./public"
+  },
+  "routes": [
+    {
+      "pattern": "sticker.maybalco.com",
+      "custom_domain": true
+    }
+  ]
+}

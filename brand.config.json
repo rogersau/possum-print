@@ -1,0 +1,12 @@
+{
+  "name": "Possum Print",
+  "shortName": "Possum Print",
+  "slug": "possum-print",
+  "tagline": "Offline sticker studio for little makers",
+  "domain": "sticker.maybalco.com",
+  "storagePrefix": "possum_print",
+  "mascotName": "Possum",
+  "themeColor": "#FFF8EE",
+  "accentColor": "#FF6B4A",
+  "repoUrl": "https://github.com/rogersau/possum-print"
+}
