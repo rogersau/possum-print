@@ -14,6 +14,7 @@
  *   (`setTrayState('one')`, `setPrintHero(true)`) with Retake / Replace + Effects + PRINT.
  */
 
+import { storageKey } from '../brand.js';
 import { getFrameById, drawFrameOnCanvas } from '../content/frames.js';
 import { applyLensTwist, ditherToImageData } from '../imaging/dither.js';
 import { T02_WIDTH_PX, mmToPx } from '../imaging/raster.js';
@@ -43,6 +44,28 @@ const LIVE_FRAME_INTERVAL_MS = 60; // ~16.6 fps keeps Android devices cool & res
 const COUNTDOWN_STEP_MS = 1000;
 const INTER_SHOT_PAUSE_MS = 500;
 const MAX_UPLOAD_EDGE_PX = 768;
+const TIMER_STORAGE_KEY = storageKey('camera_timer');
+
+function loadSavedTimerSeconds() {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(TIMER_STORAGE_KEY) : null;
+    if (raw === '0') return 0;
+    if (raw === '3') return 3;
+  } catch {
+    // Ignore storage errors
+  }
+  return 3;
+}
+
+function saveTimerSeconds(sec) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(TIMER_STORAGE_KEY, String(sec));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function prefersReducedMotion() {
   return Boolean(
@@ -194,6 +217,7 @@ export function createPhotoboothMode(ctx) {
   let mirror = false;
   let bigHead = false;
   let shotCount = 1; // 1 | 2 | 3 (camera capture strip length)
+  let timerSeconds = loadSavedTimerSeconds(); // 0 (instant) | 3 (3-second countdown)
   let borderId = 'none';
   let facingMode = 'user'; // 'user' | 'environment'
 
@@ -604,10 +628,57 @@ export function createPhotoboothMode(ctx) {
     runNextShotCountdown(runId);
   }
 
+  function captureCurrentShot(runId) {
+    if (!mounted || !isCapturing || runId !== captureRunId) return;
+
+    countdownNumber = 0;
+    if (!videoEl || videoEl.readyState < 2) {
+      cancelCaptureSequence('Camera paused — tap Shutter to try again!');
+      return;
+    }
+
+    const { shotH } = getStripMetrics(shotCount);
+    const rawSnapshot = snapshotRawSource(videoEl);
+    const fromFrontCam = facingMode === 'user';
+    const ditheredShot = processShotToCanvas(rawSnapshot, shotH, fromFrontCam, true);
+
+    rawShots.push({ rawCanvas: rawSnapshot, fromFrontCam });
+    sequenceThumbs.push(ditheredShot);
+
+    playShutter();
+
+    if (rawShots.length < shotCount) {
+      currentShotIndex = rawShots.length;
+      renderOverlay();
+      triggerFlashVeil();
+      countdownTimerId = setTimeout(() => {
+        runNextShotCountdown(runId);
+      }, INTER_SHOT_PAUSE_MS);
+      return;
+    }
+
+    // All shots captured! Assemble final strip & release camera hardware cleanly
+    triggerFlashVeil();
+    isCapturing = false;
+    countdownNumber = 0;
+    sequenceThumbs = [];
+    sourceKind = 'camera';
+    stopCameraStream();
+    paintCompletedStrip();
+    renderAll();
+    onToast?.(shotCount > 1 ? `All ${shotCount} shots ready!` : 'Photo ready to print!');
+  }
+
   function runNextShotCountdown(runId) {
     if (!mounted || !isCapturing || runId !== captureRunId) return;
 
-    let count = 3;
+    // Instant snap when timer is Off
+    if (timerSeconds <= 0) {
+      captureCurrentShot(runId);
+      return;
+    }
+
+    let count = timerSeconds;
     countdownNumber = count;
     playTick();
     renderOverlay();
@@ -623,43 +694,7 @@ export function createPhotoboothMode(ctx) {
         return;
       }
 
-      // Capture shot now!
-      countdownNumber = 0;
-      if (!videoEl || videoEl.readyState < 2) {
-        cancelCaptureSequence('Camera paused — tap Shutter to try again!');
-        return;
-      }
-
-      const { shotH } = getStripMetrics(shotCount);
-      const rawSnapshot = snapshotRawSource(videoEl);
-      const fromFrontCam = facingMode === 'user';
-      const ditheredShot = processShotToCanvas(rawSnapshot, shotH, fromFrontCam, true);
-
-      rawShots.push({ rawCanvas: rawSnapshot, fromFrontCam });
-      sequenceThumbs.push(ditheredShot);
-
-      playShutter();
-
-      if (rawShots.length < shotCount) {
-        currentShotIndex = rawShots.length;
-        renderOverlay();
-        triggerFlashVeil();
-        countdownTimerId = setTimeout(() => {
-          runNextShotCountdown(runId);
-        }, INTER_SHOT_PAUSE_MS);
-        return;
-      }
-
-      // All shots captured! Assemble final strip & release camera hardware cleanly
-      triggerFlashVeil();
-      isCapturing = false;
-      countdownNumber = 0;
-      sequenceThumbs = [];
-      sourceKind = 'camera';
-      stopCameraStream();
-      paintCompletedStrip();
-      renderAll();
-      onToast?.(shotCount > 1 ? `All ${shotCount} shots ready!` : 'Photo ready to print!');
+      captureCurrentShot(runId);
     };
 
     countdownTimerId = setTimeout(step, COUNTDOWN_STEP_MS);
@@ -912,8 +947,52 @@ export function createPhotoboothMode(ctx) {
         twistGroup.appendChild(twistWrap);
         bodyEl.appendChild(twistGroup);
 
-        // 4. Strip Length (1 / 2 / 3 shots) — live camera capture setting only!
+        // 4. Timer (Off / 3s) & Strip Length (1 / 2 / 3 shots) — live camera capture settings only!
         if (!isCompleted && !isImport) {
+          const timerGroup = document.createElement('div');
+          timerGroup.className = 'picker-section';
+
+          const timerLabel = document.createElement('div');
+          timerLabel.className = 'picker-section__label';
+          timerLabel.textContent = 'Timer';
+          timerGroup.appendChild(timerLabel);
+
+          const timerSeg = document.createElement('div');
+          timerSeg.className = 'segmented';
+          timerSeg.setAttribute('role', 'group');
+          timerSeg.setAttribute('aria-label', 'Camera countdown timer');
+
+          const timerChoices = [
+            { value: 0, label: 'Off', aria: 'No timer, take photo immediately' },
+            { value: 3, label: '3s', aria: '3 second countdown timer' },
+          ];
+
+          const timerBtns = timerChoices.map((choice) => {
+            const tBtn = document.createElement('button');
+            tBtn.type = 'button';
+            tBtn.className = 'segmented__btn';
+            tBtn.dataset.action = 'set-timer';
+            tBtn.dataset.timer = String(choice.value);
+            tBtn.setAttribute('aria-pressed', String(timerSeconds === choice.value));
+            tBtn.setAttribute('aria-label', choice.aria);
+            tBtn.textContent = choice.label;
+            tBtn.addEventListener('click', () => {
+              if (timerSeconds === choice.value) return;
+              playPop();
+              timerSeconds = choice.value;
+              saveTimerSeconds(timerSeconds);
+              for (const b of timerBtns) {
+                b.setAttribute('aria-pressed', String(Number(b.dataset.timer) === timerSeconds));
+              }
+              syncLiveTrayControls();
+            });
+            timerSeg.appendChild(tBtn);
+            return tBtn;
+          });
+
+          timerGroup.appendChild(timerSeg);
+          bodyEl.appendChild(timerGroup);
+
           const stripGroup = document.createElement('div');
           stripGroup.className = 'picker-section';
 
@@ -1227,9 +1306,10 @@ export function createPhotoboothMode(ctx) {
     const shutterBtn = trayEl.querySelector('[data-action="shutter"]');
     if (shutterBtn) {
       shutterBtn.disabled = locked;
+      const timerSuffix = timerSeconds > 0 ? ` (${timerSeconds}s timer)` : ' now';
       shutterBtn.setAttribute(
         'aria-label',
-        shotCount > 1 ? `Take ${shotCount}-shot strip` : 'Take photo'
+        shotCount > 1 ? `Take ${shotCount}-shot strip${timerSuffix}` : `Take photo${timerSuffix}`
       );
     }
 
