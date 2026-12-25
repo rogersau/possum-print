@@ -5,3 +5,20 @@ node_modules/
 playwright-report/
 test-results/
 *.log
+
+# Android build outputs & local secrets
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/*.keystore
+android/*.jks
+android/app/src/main/assets/public/
+
+# iOS build outputs & CocoaPods
+ios/App/Pods/
+ios/App/build/
+ios/DerivedData/
+ios/App/App/public/
+ios/App/Podfile.lock

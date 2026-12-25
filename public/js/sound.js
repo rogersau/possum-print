@@ -2,8 +2,11 @@
  * Zero-Asset Web Audio Toy Sound Effects for Possum Print
  *
  * Lazy-initializes a shared AudioContext on first playback and stays completely
- * silent when muted or unsupported.
+ * silent when muted or unsupported. Fires subtle Capacitor Haptics on native builds
+ * (safe no-op on web).
  */
+
+import { hapticImpact, hapticNotify } from './native/platform.js';
 
 let soundEnabled = true;
 let audioCtx = null;
@@ -91,6 +94,7 @@ export function playPop() {
  * Chunky rubber-stamp thump + tiny sparkle (placing stickers/stamps).
  */
 export function playStamp() {
+  hapticImpact('LIGHT');
   playTone({
     type: 'triangle',
     startFreq: 250,
@@ -146,6 +150,7 @@ export function playTick() {
  * Retro toy camera shutter click (short filtered noise burst + mechanical snap).
  */
 export function playShutter() {
+  hapticImpact('LIGHT');
   const ctx = getAudioContext();
   if (!ctx) return;
 
@@ -210,6 +215,7 @@ export function playPrintStart() {
  * Bright celebratory toy chime when a sticker finishes printing.
  */
 export function playPrintDone() {
+  hapticNotify('SUCCESS');
   const notes = [
     { freq: 523.25, delay: 0, dur: 0.1 },     // C5
     { freq: 659.25, delay: 0.08, dur: 0.1 },  // E5

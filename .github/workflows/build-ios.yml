@@ -1,0 +1,82 @@
+name: Build iOS App (Compile Check)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Bundle native plugins & sync Capacitor iOS
+        run: npm run native:bundle && npx cap sync ios
+
+      - name: Install iOS dependencies (CocoaPods or SwiftPM)
+        run: |
+          set -euo pipefail
+          if [ -f ios/App/Podfile ]; then
+            echo "Detected CocoaPods project (ios/App/Podfile)."
+            export LANG=en_US.UTF-8
+            cd ios/App
+            pod install
+          else
+            echo "Detected Swift Package Manager project (ios/App/App.xcodeproj)."
+            xcodebuild -resolvePackageDependencies \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -clonedSourcePackagesDirPath ios/App/.spm-cache
+          fi
+
+      - name: Build unsigned iOS Simulator target
+        run: |
+          set -euo pipefail
+          if [ -d ios/App/App.xcworkspace ]; then
+            echo "Building CocoaPods workspace: ios/App/App.xcworkspace"
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath ios/App/DerivedData \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+          else
+            echo "Building SwiftPM project: ios/App/App.xcodeproj"
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Debug \
+              -destination 'generic/platform=iOS Simulator' \
+              -derivedDataPath ios/App/DerivedData \
+              -clonedSourcePackagesDirPath ios/App/.spm-cache \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build
+          fi

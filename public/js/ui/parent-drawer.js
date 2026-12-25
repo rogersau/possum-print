@@ -351,8 +351,13 @@ export function createParentControls({
     if (!diagEl) return;
     const status = printerController.getStatus();
 
+    const transportLabel =
+      status.transportType === 'native-ble' ? 'Native Bluetooth' : 'Web Bluetooth';
+
     const connLabel = !status.available
-      ? 'Unavailable (No Web Bluetooth)'
+      ? status.transportType === 'native-ble'
+        ? 'Unavailable (Bluetooth disabled)'
+        : 'Unavailable (No Web Bluetooth)'
       : status.connecting
         ? 'Connecting…'
         : status.connected
@@ -383,6 +388,7 @@ export function createParentControls({
     const errorLabel = status.error ? String(status.error) : 'None';
 
     const rows = [
+      ['Transport', transportLabel],
       ['Connection', connLabel],
       ['Battery', batteryLabel],
       ['Firmware', firmwareLabel],
@@ -922,6 +928,26 @@ export function createParentControls({
     });
 
     bleActions.append(reconnectBtn, showAllBtBtn);
+
+    if (status.savedDevice) {
+      const forgetBtn = document.createElement('button');
+      forgetBtn.type = 'button';
+      forgetBtn.className = 'btn btn--tool btn--full';
+      forgetBtn.dataset.action = 'ble-forget-saved';
+      const savedLabel = status.savedDevice.name ? ` (${status.savedDevice.name})` : '';
+      forgetBtn.setAttribute('aria-label', `Forget saved printer${savedLabel}`);
+      forgetBtn.innerHTML =
+        `<span class="btn__face">${icon('printer-off', 22)}<span>Forget Saved Printer</span></span>`;
+      forgetBtn.addEventListener('click', () => {
+        playPop();
+        printerController.clearSavedDevice();
+        onToast?.('Forgot saved printer.');
+        announceDrawer('Forgot saved printer');
+        if (isUnlocked) renderDrawerContent();
+      });
+      bleActions.appendChild(forgetBtn);
+    }
+
     g5.append(g5Label, modelLabel, modelSelect, diagList, bleActions);
 
     // =====================================================================
@@ -1061,9 +1087,19 @@ export function createParentControls({
 
     if (!unsubPrinter) {
       unsubPrinter = printerController.subscribe(() => {
+        if (!isUnlocked) return;
         const diag = drawerDialogEl.querySelector('[data-diag-list]');
-        if (isUnlocked && diag) {
+        if (diag) {
           updateDiagnosticsDOM(diag);
+        }
+        const hasForgetBtn = Boolean(drawerDialogEl.querySelector('[data-action="ble-forget-saved"]'));
+        const hasSavedDevice = Boolean(printerController.getStatus().savedDevice);
+        if (
+          hasForgetBtn !== hasSavedDevice &&
+          document.activeElement?.tagName !== 'INPUT' &&
+          document.activeElement?.tagName !== 'SELECT'
+        ) {
+          renderDrawerContent();
         }
       });
     }

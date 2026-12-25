@@ -1,10 +1,10 @@
 # Possum Print
 
-An open-source, offline-first **kids thermal sticker studio PWA** for Android Chrome (and desktop Chrome/Edge), built for **Phomemo T02** (48 mm / 384 px / 203 dpi) pocket thermal sticker printers.
+An open-source, offline-first **kids thermal sticker studio** (**Web PWA + Native Android & iOS via Capacitor 9**), built for **Phomemo T02** (48 mm / 384 px / 203 dpi) pocket thermal sticker printers.
 
-No accounts. No ads. No subscriptions. No cloud uploads. Everything runs 100% locally in your browser.
+No accounts. No ads. No subscriptions. No cloud uploads. Everything runs 100% locally on your device.
 
-**Target domain:** `https://sticker.maybalco.com`
+**Target domain:** `https://sticker.maybalco.com` · **Live Preview:** `https://rogersau.github.io/possum-print/`
 
 ---
 
@@ -35,6 +35,16 @@ Unlocked via a **3-second press-and-hold** on the gear icon + a fresh multiplica
 4. Turn on your **Phomemo T02**, tap **Connect** in the top bar, pick your `T02` device, and start printing!
 
 *(Note: Web Bluetooth requires Chrome/Edge/Brave on Android or Desktop over HTTPS or `localhost`. Firefox and iOS Safari do not support Web Bluetooth natively; Demo Mode still lets you design and save 384 px thermal PNGs on any browser.)*
+
+---
+
+## Native Android & iOS Apps (v1.0)
+
+Possum Print ships with full **Capacitor 9** projects (`android/` and `ios/`) sharing 100% of `public/` with native Bluetooth LE (`@capacitor-community/bluetooth-le` — including **iOS CoreBluetooth** and **silent auto-reconnect** to your last T02!), native Save/Share PNG, gentle haptics, and Android Back button support:
+
+- **Android APK:** Download `possum-print-android.apk` directly from [GitHub Releases](https://github.com/rogersau/possum-print/releases) — built automatically via `.github/workflows/build-android.yml`.
+- **iOS (iPhone & iPad):** Open `ios/App/App.xcodeproj` in Xcode (uses Swift Package Manager — no CocoaPods needed!) to deploy to your device or TestFlight.
+- Full native build, signing, Play Store, F-Droid, and TestFlight instructions: **[docs/NATIVE.md](./docs/NATIVE.md)**.
 
 ---
 

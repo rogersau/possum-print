@@ -1,11 +1,14 @@
 /**
  * Phomemo T02 (and multi-model) Printer Facade for Possum Print
  *
- * Wraps Phomymo's Web Bluetooth transport (`ble.js`) and ESC/POS engine (`printer.js`)
- * with reactive status subscriptions, concurrency guards, and thermal imaging conversion.
+ * Wraps Web Bluetooth (`ble.js`) on web or Capacitor Native BLE (`native-ble.js`)
+ * on Android/iOS together with the ESC/POS engine (`printer.js`), providing
+ * reactive status subscriptions, concurrency guards, and thermal imaging conversion.
  */
 
 import { BLETransport } from './ble.js';
+import { NativeBLETransport } from './native-ble.js';
+import { isNativeApp } from '../native/platform.js';
 import {
   loadPrinterDefinitions,
   getAllPrinterDefinitions,
@@ -28,7 +31,9 @@ import {
 
 export class PrinterController {
   constructor() {
-    this.transport = BLETransport.getShared();
+    const useNative = isNativeApp();
+    this.transportType = useNative ? 'native-ble' : 'web-bluetooth';
+    this.transport = useNative ? NativeBLETransport.getShared() : BLETransport.getShared();
     this._listeners = new Set();
     this._initPromise = null;
     this._initialized = false;
@@ -125,15 +130,18 @@ export class PrinterController {
   }
 
   /**
-   * Check whether Web Bluetooth is supported in this browser.
+   * Check whether Bluetooth transport (Native BLE or Web Bluetooth) is supported.
    * @returns {boolean}
    */
   isBluetoothAvailable() {
+    if (this.transportType === 'native-ble') {
+      return NativeBLETransport.isAvailable();
+    }
     return typeof navigator !== 'undefined' && BLETransport.isAvailable();
   }
 
   /**
-   * Connect to a Phomemo thermal printer via Web Bluetooth picker.
+   * Connect to a Phomemo thermal printer via Native BLE or Web Bluetooth picker.
    * @param {{ showAllDevices?: boolean }} [options]
    * @returns {Promise<boolean>}
    */
@@ -141,7 +149,11 @@ export class PrinterController {
     await this.init();
 
     if (!this.isBluetoothAvailable()) {
-      const err = new Error('Web Bluetooth is not available in this browser');
+      const err = new Error(
+        this.transportType === 'native-ble'
+          ? 'Bluetooth is not available on this device'
+          : 'Web Bluetooth is not available in this browser'
+      );
       this._updateStatus({ available: false, error: err.message });
       throw err;
     }
@@ -193,12 +205,86 @@ export class PrinterController {
   async _queryPrinterTelemetry() {
     try {
       await this.transport.queryAll();
-      if (this.isConnected() && this.transport.notifyChar) {
+      if (this.isConnected() && this.transport.notifyChar && this.transportType !== 'native-ble') {
         await this.transport.delay(100);
         await this.transport.query('cover');
       }
     } catch (err) {
       console.warn('Printer telemetry query skipped:', err?.message || err);
+    }
+  }
+
+  /**
+   * In native mode, silently attempt to reconnect to the last saved BLE printer on startup.
+   * Never pops a picker or sets an error state if the printer is powered off.
+   * @returns {Promise<boolean>}
+   */
+  async tryAutoReconnect() {
+    if (this.transportType !== 'native-ble') {
+      return false;
+    }
+
+    await this.init();
+
+    if (this.isConnected() || this._status.connecting) {
+      return this.isConnected();
+    }
+
+    const saved =
+      typeof this.transport?.getSavedDevice === 'function'
+        ? this.transport.getSavedDevice()
+        : null;
+    if (!saved?.deviceId) {
+      return false;
+    }
+
+    this._updateStatus({ connecting: true, error: null });
+
+    try {
+      const connected = await this.transport.connect({ silent: true });
+      if (!connected || !this.isConnected()) {
+        this._updateStatus({
+          connected: this.isConnected(),
+          connecting: false,
+          error: null,
+        });
+        return false;
+      }
+
+      const deviceName = this.transport.getDeviceName();
+      const detectedDef = getDetectedDefinition(deviceName);
+      const detectedModel = detectedDef ? detectedDef.id : getPrinterDescription(deviceName, 'auto');
+
+      this._updateStatus({
+        available: true,
+        connected: true,
+        connecting: false,
+        deviceName,
+        detectedModel,
+        error: null,
+      });
+
+      this._queryPrinterTelemetry();
+      return true;
+    } catch (err) {
+      console.log('Silent native BLE auto-reconnect skipped:', err?.message || err);
+      this._updateStatus({
+        connected: this.isConnected(),
+        connecting: false,
+        error: null,
+      });
+      return false;
+    }
+  }
+
+  /**
+   * Clear the saved native BLE device so the user can easily pair another printer.
+   * No-op on Web Bluetooth.
+   */
+  clearSavedDevice() {
+    if (typeof this.transport?.clearSavedDevice === 'function') {
+      this.transport.clearSavedDevice();
+      this._emit();
     }
   }
 
@@ -237,10 +323,17 @@ export class PrinterController {
    * Return a snapshot of current printer connection, status, and telemetry.
    */
   getStatus() {
+    const savedDevice =
+      typeof this.transport?.getSavedDevice === 'function'
+        ? this.transport.getSavedDevice()
+        : null;
+
     return {
       ...this._status,
       available: this.isBluetoothAvailable(),
       connected: this.isConnected(),
+      transportType: this.transportType,
+      savedDevice,
     };
   }
 

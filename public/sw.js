@@ -4,7 +4,7 @@
  * and printer protocol files so the studio works 100% offline after first load.
  */
 
-const CACHE_VERSION = 'possum-print-v5';
+const CACHE_VERSION = 'possum-print-v6';
 
 const PRECACHE_ASSETS = [
   './',
@@ -31,7 +31,9 @@ const PRECACHE_ASSETS = [
   './js/guardrails.js',
   './js/sound.js',
   './js/storage.js',
+  './js/native/platform.js',
   './js/printer/ble.js',
+  './js/printer/native-ble.js',
   './js/printer/constants.js',
   './js/printer/printer.js',
   './js/printer/printers.json',

@@ -1,0 +1,38 @@
+{
+  "appId": "com.maybalco.possumprint",
+  "appName": "Possum Print",
+  "webDir": "public",
+  "backgroundColor": "#FFF8EE",
+  "android": {
+    "backgroundColor": "#FFF8EE",
+    "allowMixedContent": false
+  },
+  "ios": {
+    "backgroundColor": "#FFF8EE",
+    "contentInset": "never",
+    "scrollEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 800,
+      "launchAutoHide": false,
+      "backgroundColor": "#FFF8EE",
+      "showSpinner": false,
+      "splashFullScreen": true,
+      "splashImmersive": false
+    },
+    "StatusBar": {
+      "style": "LIGHT",
+      "backgroundColor": "#FFF8EE",
+      "overlaysWebView": false
+    },
+    "BluetoothLe": {
+      "displayStrings": {
+        "scanning": "Looking for your printer...",
+        "cancel": "Cancel",
+        "availableDevices": "Printers nearby",
+        "noDeviceFound": "No printer found — is it turned on?"
+      }
+    }
+  }
+}

@@ -1,0 +1,321 @@
+/**
+ * Native Capacitor Platform Bridge for Possum Print
+ *
+ * Strictly zero-overhead on web browsers:
+ * - When `isNativeApp()` is false, `./cap-plugins.bundle.js` is NEVER imported or fetched.
+ * - All helpers degrade cleanly to safe no-ops or `{ handled: false }` on web.
+ */
+
+let pluginsPromise = null;
+let lastHapticNotifyKey = '';
+let lastHapticNotifyAt = 0;
+
+/**
+ * Returns true only inside a Capacitor native Android or iOS shell.
+ * @returns {boolean}
+ */
+export function isNativeApp() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+      window.Capacitor &&
+      typeof window.Capacitor.isNativePlatform === 'function' &&
+      window.Capacitor.isNativePlatform()
+  );
+}
+
+/**
+ * Returns `'android'`, `'ios'`, or `'web'`.
+ * @returns {'android'|'ios'|'web'}
+ */
+export function getNativePlatform() {
+  if (!isNativeApp()) {
+    return 'web';
+  }
+  try {
+    const platform =
+      typeof window.Capacitor.getPlatform === 'function'
+        ? String(window.Capacitor.getPlatform()).toLowerCase()
+        : '';
+    if (platform === 'android' || platform === 'ios') {
+      return platform;
+    }
+  } catch {
+    // Fall through to 'web'
+  }
+  return 'web';
+}
+
+/**
+ * Lazily and dynamically imports the bundled Capacitor plugins only in native builds.
+ * Returns `null` on web browsers without ever requesting `cap-plugins.bundle.js`.
+ * @returns {Promise<Object|null>}
+ */
+export async function loadNativePlugins() {
+  if (!isNativeApp()) {
+    return null;
+  }
+  if (!pluginsPromise) {
+    pluginsPromise = import('./cap-plugins.bundle.js').catch((err) => {
+      console.warn('Failed to load native Capacitor plugins bundle:', err?.message || err);
+      pluginsPromise = null;
+      return null;
+    });
+  }
+  return pluginsPromise;
+}
+
+/**
+ * Configure native status bar chrome, add platform classes to `<html>`,
+ * and hide the Capacitor splash screen once the studio is ready.
+ * Safe no-op on web browsers.
+ */
+export async function initNativeChrome() {
+  if (!isNativeApp()) {
+    return;
+  }
+
+  const platform = getNativePlatform();
+
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.classList.add('is-native', `platform-${platform}`);
+  }
+
+  const plugins = await loadNativePlugins();
+  const StatusBar = plugins?.StatusBar;
+  const StatusBarStyle = plugins?.StatusBarStyle;
+  const SplashScreen = plugins?.SplashScreen;
+
+  if (StatusBar) {
+    try {
+      await StatusBar.setStyle({
+        style: StatusBarStyle?.Light ?? 'LIGHT',
+      });
+    } catch (err) {
+      console.warn('StatusBar.setStyle skipped:', err?.message || err);
+    }
+
+    if (platform === 'android') {
+      try {
+        await StatusBar.setBackgroundColor({ color: '#FFF8EE' });
+      } catch (err) {
+        console.warn('StatusBar.setBackgroundColor skipped:', err?.message || err);
+      }
+
+      try {
+        await StatusBar.setOverlaysWebView({ overlay: false });
+      } catch (err) {
+        console.warn('StatusBar.setOverlaysWebView skipped:', err?.message || err);
+      }
+    }
+  }
+
+  if (SplashScreen) {
+    try {
+      await SplashScreen.hide({ fadeOutDuration: 200 });
+    } catch {
+      try {
+        await SplashScreen.hide();
+      } catch (err) {
+        console.warn('SplashScreen.hide skipped:', err?.message || err);
+      }
+    }
+  } else {
+    try {
+      await window.Capacitor?.Plugins?.SplashScreen?.hide?.();
+    } catch {
+      // Ignore fallback error
+    }
+  }
+}
+
+/**
+ * Save a PNG data URL to the native Cache directory and open the OS share/save sheet.
+ * Returns `{ handled: false }` on web or if native file/share plugins fail,
+ * so callers can fall back cleanly to `<a download>`.
+ *
+ * @param {string} dataUrl
+ * @param {string} filename
+ * @returns {Promise<{ handled: boolean, method?: 'share', cancelled?: boolean }>}
+ */
+export async function saveOrSharePng(dataUrl, filename = 'possum-sticker.png') {
+  if (!isNativeApp()) {
+    return { handled: false };
+  }
+
+  if (typeof dataUrl !== 'string' || !dataUrl) {
+    return { handled: false };
+  }
+
+  try {
+    const plugins = await loadNativePlugins();
+    const Filesystem = plugins?.Filesystem;
+    const Directory = plugins?.Directory;
+    const Share = plugins?.Share;
+
+    if (!Filesystem || !Directory || !Share) {
+      return { handled: false };
+    }
+
+    const base64Data = dataUrl.replace(/^data:image\/[^;]+;base64,/i, '').trim();
+    if (!base64Data) {
+      return { handled: false };
+    }
+
+    const cleanedName = String(filename || 'possum-sticker.png')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const safeName = cleanedName.toLowerCase().endsWith('.png')
+      ? cleanedName
+      : `${cleanedName || 'possum-sticker'}.png`;
+
+    await Filesystem.writeFile({
+      path: safeName,
+      data: base64Data,
+      directory: Directory.Cache,
+    });
+
+    const { uri } = await Filesystem.getUri({
+      path: safeName,
+      directory: Directory.Cache,
+    });
+
+    if (!uri) {
+      return { handled: false };
+    }
+
+    try {
+      await Share.share({
+        title: safeName,
+        files: [uri],
+        dialogTitle: 'Save or share your sticker',
+      });
+      return { handled: true, method: 'share' };
+    } catch (shareErr) {
+      const msg = String(shareErr?.message || shareErr || '');
+      if (/cancel|dismiss|abort/i.test(msg)) {
+        return { handled: true, method: 'share', cancelled: true };
+      }
+      throw shareErr;
+    }
+  } catch (err) {
+    console.warn('Native saveOrSharePng failed, falling back to browser download:', err?.message || err);
+    return { handled: false };
+  }
+}
+
+/**
+ * Trigger a subtle tactile impact haptic on native builds (safe no-op on web).
+ * @param {'LIGHT'|'MEDIUM'|'HEAVY'} [style='LIGHT']
+ */
+export async function hapticImpact(style = 'LIGHT') {
+  if (!isNativeApp()) {
+    return;
+  }
+  try {
+    const plugins = await loadNativePlugins();
+    const Haptics = plugins?.Haptics;
+    const ImpactStyle = plugins?.ImpactStyle;
+    if (!Haptics) return;
+
+    const key = String(style || 'LIGHT').toUpperCase();
+    const mapped =
+      key === 'HEAVY'
+        ? (ImpactStyle?.Heavy ?? 'HEAVY')
+        : key === 'MEDIUM'
+          ? (ImpactStyle?.Medium ?? 'MEDIUM')
+          : (ImpactStyle?.Light ?? 'LIGHT');
+
+    await Haptics.impact({ style: mapped });
+  } catch {
+    // Swallow haptic errors cleanly
+  }
+}
+
+/**
+ * Trigger a tactile notification haptic on native builds (safe no-op on web).
+ * Deduplicates identical rapid triggers within 100ms.
+ * @param {'SUCCESS'|'WARNING'|'ERROR'} [type='SUCCESS']
+ */
+export async function hapticNotify(type = 'SUCCESS') {
+  if (!isNativeApp()) {
+    return;
+  }
+
+  const key = String(type || 'SUCCESS').toUpperCase();
+  const now = Date.now();
+  if (key === lastHapticNotifyKey && now - lastHapticNotifyAt < 100) {
+    return;
+  }
+  lastHapticNotifyKey = key;
+  lastHapticNotifyAt = now;
+
+  try {
+    const plugins = await loadNativePlugins();
+    const Haptics = plugins?.Haptics;
+    const NotificationType = plugins?.NotificationType;
+    if (!Haptics) return;
+
+    const mapped =
+      key === 'ERROR'
+        ? (NotificationType?.Error ?? 'ERROR')
+        : key === 'WARNING'
+          ? (NotificationType?.Warning ?? 'WARNING')
+          : (NotificationType?.Success ?? 'SUCCESS');
+
+    await Haptics.notification({ type: mapped });
+  } catch {
+    // Swallow haptic errors cleanly
+  }
+}
+
+/**
+ * Register an Android hardware Back button handler via Capacitor App plugin.
+ * No-op on web and iOS.
+ * If `callback(event)` returns `false`, minimizes (or exits) the Android app cleanly.
+ *
+ * @param {(event: { canGoBack?: boolean }) => boolean | void} callback
+ * @returns {Promise<() => void>} cleanup function
+ */
+export async function registerAndroidBackHandler(callback) {
+  if (!isNativeApp() || getNativePlatform() !== 'android' || typeof callback !== 'function') {
+    return () => {};
+  }
+
+  try {
+    const plugins = await loadNativePlugins();
+    const App = plugins?.App;
+    if (!App || typeof App.addListener !== 'function') {
+      return () => {};
+    }
+
+    const handle = await App.addListener('backButton', (event) => {
+      try {
+        const handled = callback(event);
+        if (handled === false) {
+          if (typeof App.minimizeApp === 'function') {
+            App.minimizeApp().catch(() => {
+              if (typeof App.exitApp === 'function') {
+                App.exitApp();
+              }
+            });
+          } else if (typeof App.exitApp === 'function') {
+            App.exitApp();
+          }
+        }
+      } catch (err) {
+        console.error('Android backButton handler error:', err);
+      }
+    });
+
+    return () => {
+      try {
+        handle?.remove?.();
+      } catch {
+        // Ignore listener removal errors
+      }
+    };
+  } catch (err) {
+    console.warn('Failed to register Android back handler:', err?.message || err);
+    return () => {};
+  }
+}

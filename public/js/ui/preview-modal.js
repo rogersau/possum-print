@@ -10,6 +10,7 @@
  */
 
 import { BRAND } from '../brand.js';
+import { isNativeApp, saveOrSharePng, hapticNotify } from '../native/platform.js';
 import { printerController } from '../printer/t02.js';
 import { canvasToThermalCanvas } from '../imaging/dither.js';
 import { T02_WIDTH_PX, mmToPx, pxToMm } from '../imaging/raster.js';
@@ -34,9 +35,13 @@ function sanitizeFilenamePart(str) {
   return cleaned || 'sticker';
 }
 
-function downloadCanvasPng(canvas, title) {
+function buildStickerFilename(title) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-  const filename = `${BRAND.slug}-${sanitizeFilenamePart(title)}-${stamp}.png`;
+  return `${BRAND.slug}-${sanitizeFilenamePart(title)}-${stamp}.png`;
+}
+
+function downloadCanvasPng(canvas, title, existingFilename = null) {
+  const filename = existingFilename || buildStickerFilename(title);
 
   const triggerLink = (href, revokeAfter = false) => {
     const link = document.createElement('a');
@@ -189,10 +194,28 @@ export function createPreviewModal({
     return wrap;
   }
 
-  function handleSavePng() {
+  async function handleSavePng() {
     if (!frozenCanvas) return;
     playPop();
-    downloadCanvasPng(frozenCanvas, sessionMeta.title);
+    const filename = buildStickerFilename(sessionMeta.title);
+
+    if (isNativeApp()) {
+      try {
+        const dataUrl = frozenCanvas.toDataURL('image/png');
+        const result = await saveOrSharePng(dataUrl, filename);
+        if (result?.handled) {
+          if (!result.cancelled) {
+            onToast?.('Shared sticker!');
+            announce('Shared sticker');
+          }
+          return;
+        }
+      } catch (err) {
+        console.warn('Native sticker share failed, falling back to download:', err?.message || err);
+      }
+    }
+
+    downloadCanvasPng(frozenCanvas, sessionMeta.title, filename);
     onToast?.('Saved PNG sticker!');
     announce('Saved PNG sticker');
   }
@@ -312,6 +335,7 @@ export function createPreviewModal({
       phase = 'success';
       progressPercent = 100;
       playPrintDone();
+      hapticNotify('SUCCESS');
       render();
       announce('Sticker printed! All done.');
     } catch (err) {
@@ -632,8 +656,9 @@ export function createPreviewModal({
     if (isDemo) {
       const demoNote = document.createElement('p');
       demoNote.className = 'sheet__status';
-      demoNote.textContent =
-        'Demo mode: save this exact 384px thermal PNG now, or open in Chrome to print on Bluetooth.';
+      demoNote.textContent = isNativeApp()
+        ? 'Bluetooth is currently unavailable on this device. You can still save or share this exact 384px thermal PNG.'
+        : 'Demo mode: save this exact 384px thermal PNG now, or open in Chrome to print on Bluetooth.';
       body.appendChild(demoNote);
     } else if (inCooldown) {
       const totalSec = Math.max(1, settings.cooldownSeconds);

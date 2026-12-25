@@ -6,6 +6,7 @@ export const BRAND = Object.freeze({
   name: "Possum Print",
   shortName: "Possum Print",
   slug: "possum-print",
+  appId: "com.maybalco.possumprint",
   tagline: "Offline sticker studio for little makers",
   domain: "sticker.maybalco.com",
   storagePrefix: "possum_print",

@@ -7,6 +7,11 @@
 
 import { BRAND } from './brand.js';
 import {
+  isNativeApp,
+  initNativeChrome,
+  registerAndroidBackHandler,
+} from './native/platform.js';
+import {
   getSettings,
   getDailyState,
   canPrint,
@@ -621,11 +626,45 @@ document.addEventListener('visibilitychange', () => {
 
 setInterval(checkDateRollover, 60_000);
 
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+if (
+  !isNativeApp() &&
+  'serviceWorker' in navigator &&
+  (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch((err) => {
       console.warn('Service worker registration skipped:', err.message);
     });
+  });
+}
+
+// ============================================================================
+// Native Android Hardware Back Button Handler
+// ============================================================================
+if (isNativeApp()) {
+  registerAndroidBackHandler(() => {
+    const openDialogs = Array.from(document.querySelectorAll('dialog[open]'));
+    if (openDialogs.length === 0) {
+      return false; // Let Android minimize/exit normally
+    }
+
+    // Never dismiss or exit while a BLE print job is actively streaming
+    if (printerController.getStatus().printing) {
+      return true;
+    }
+
+    const activeDialog = document.activeElement?.closest?.('dialog[open]');
+    const topDialog =
+      activeDialog && openDialogs.includes(activeDialog)
+        ? activeDialog
+        : openDialogs[openDialogs.length - 1];
+
+    const cancelEvent = new Event('cancel', { cancelable: true });
+    const notPrevented = topDialog.dispatchEvent(cancelEvent);
+    if (notPrevented && topDialog.open) {
+      topDialog.close();
+    }
+    return true;
   });
 }
 
@@ -642,9 +681,19 @@ async function boot() {
   const visible = getVisibleModeDefs(settings);
   const startMode = visible.some((m) => m.id === 'doodle') ? 'doodle' : visible[0].id;
   switchMode(startMode);
+
+  if (isNativeApp()) {
+    initNativeChrome().catch((err) => {
+      console.warn('Native chrome init skipped:', err?.message || err);
+    });
+    printerController.tryAutoReconnect().catch(() => {});
+  }
 }
 
 boot().catch((err) => {
   console.error('Possum Print boot error:', err);
+  if (isNativeApp()) {
+    initNativeChrome().catch(() => {});
+  }
   showToast('Something went wrong starting up. Try reloading!');
 });
