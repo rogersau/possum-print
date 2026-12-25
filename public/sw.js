@@ -4,7 +4,7 @@
  * and printer protocol files so the studio works 100% offline after first load.
  */
 
-const CACHE_VERSION = 'possum-print-v6';
+const CACHE_VERSION = 'possum-print-v7';
 
 const PRECACHE_ASSETS = [
   './',

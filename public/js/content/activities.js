@@ -3,12 +3,20 @@
  *
  * Generates crisp 384px-wide pure black-and-white (#000000 on #ffffff)
  * printable mini activities optimized for 203 dpi thermal paper:
- *  1. maze      — Seeded randomized DFS spanning-tree mazes (100% solvable!)
+ *  1. maze      — 5 procedural maze styles (Classic, Circle Ring, Honeycomb, Long Strip, Treasure Hunt)
  *  2. tictactoe — Dual stacked 3x3 Tic-Tac-Toe grids + X/O score tally
  *  3. finish-it — 8 hilarious half-drawn creative drawing prompts
  *  4. dots      — 6 numbered dot-to-dot puzzles with outward number placement
  *  5. symmetry  — 4 mirror-draw half-designs with crisp dotted thermal guide grid
  */
+
+export const MAZE_STYLES = [
+  { id: 'classic', label: 'Classic', shortLabel: 'Classic' },
+  { id: 'circle', label: 'Circle Ring', shortLabel: 'Circle' },
+  { id: 'hex', label: 'Honeycomb', shortLabel: 'Hex' },
+  { id: 'long', label: 'Long Strip', shortLabel: 'Long' },
+  { id: 'treasure', label: 'Treasure Hunt', shortLabel: 'Treasure' },
+];
 
 export const ACTIVITY_TYPES = [
   {
@@ -18,9 +26,15 @@ export const ACTIVITY_TYPES = [
     hasDifficulty: true,
     variants: [
       'Possum → Apple',
-      'Rocket → Star',
+      'Rocket → Planet',
       'Mouse → Cheese',
       'Dino → Egg',
+      'Bee → Flower',
+      'Pirate → Chest',
+      'Puppy → Bone',
+      'Koala → Leaf',
+      'Cat → Fish',
+      'Frog → Lilypad',
     ],
   },
   {
@@ -209,24 +223,88 @@ function drawOuterPageFrame(ctx, w, h) {
 }
 
 // ============================================================================
-// 1. MAZE GENERATOR (Seeded Randomized DFS Spanning Tree — 100% Solvable!)
+// 1. MAZE GENERATORS (5 Distinct 100% Mathematically Solvable Thermal Mazes!)
 // ============================================================================
 
+const MAZE_STYLE_IDS = new Set(MAZE_STYLES.map((s) => s.id));
+
 const MAZE_DIFFICULTY_SIZES = {
-  easy: { cols: 7, rows: 7, label: 'EASY', wallWidth: 5 },
-  medium: { cols: 11, rows: 11, label: 'MEDIUM', wallWidth: 4.2 },
-  hard: { cols: 15, rows: 15, label: 'HARD', wallWidth: 3.4 },
+  easy: { cols: 7, rows: 7, label: 'EASY', shortLabel: 'EASY', wallWidth: 5 },
+  medium: { cols: 11, rows: 11, label: 'MEDIUM', shortLabel: 'MED', wallWidth: 4.2 },
+  hard: { cols: 15, rows: 15, label: 'HARD', shortLabel: 'HARD', wallWidth: 3.4 },
+};
+
+const MAZE_CIRCLE_CONFIGS = {
+  easy: { rings: 4, centerFactor: 1.45, label: 'EASY', wallWidth: 4.4 },
+  medium: { rings: 6, centerFactor: 1.65, label: 'MEDIUM', wallWidth: 3.8 },
+  hard: { rings: 8, centerFactor: 1.9, label: 'HARD', wallWidth: 3.2 },
+};
+
+const MAZE_HEX_CONFIGS = {
+  easy: { cols: 6, rows: 6, label: 'EASY', wallWidth: 4.5 },
+  medium: { cols: 9, rows: 9, label: 'MEDIUM', wallWidth: 3.8 },
+  hard: { cols: 12, rows: 12, label: 'HARD', wallWidth: 3.2 },
+};
+
+const MAZE_LONG_CONFIGS = {
+  easy: { cols: 7, rows: 11, label: 'EASY', wallWidth: 4.8, defaultHeight: 720 },
+  medium: { cols: 9, rows: 15, label: 'MEDIUM', wallWidth: 4.2, defaultHeight: 752 },
+  hard: { cols: 11, rows: 19, label: 'HARD', wallWidth: 3.6, defaultHeight: 776 },
+};
+
+const MAZE_TREASURE_CONFIGS = {
+  easy: { cols: 7, rows: 7, treasures: 3, label: 'EASY', shortLabel: 'EASY', wallWidth: 5 },
+  medium: { cols: 11, rows: 11, treasures: 4, label: 'MEDIUM', shortLabel: 'MED', wallWidth: 4.2 },
+  hard: { cols: 15, rows: 15, treasures: 5, label: 'HARD', shortLabel: 'HARD', wallWidth: 3.4 },
 };
 
 const MAZE_THEMES = [
   { title: 'HELP THE POSSUM!', startIcon: 'possum', goalIcon: 'apple' },
-  { title: 'FLY TO THE STAR!', startIcon: 'rocket', goalIcon: 'star' },
+  { title: 'FLY TO THE PLANET!', startIcon: 'rocket', goalIcon: 'planet' },
   { title: 'FIND THE CHEESE!', startIcon: 'mouse', goalIcon: 'cheese' },
-  { title: 'FIND THE EGG!', startIcon: 'dino', goalIcon: 'egg' },
+  { title: 'FIND THE DINO EGG!', startIcon: 'dino', goalIcon: 'egg' },
+  { title: 'BUZZ TO THE FLOWER!', startIcon: 'bee', goalIcon: 'flower' },
+  { title: 'FIND THE TREASURE!', startIcon: 'pirate', goalIcon: 'chest' },
+  { title: 'FETCH THE BONE!', startIcon: 'puppy', goalIcon: 'bone' },
+  { title: 'FEED THE KOALA!', startIcon: 'koala', goalIcon: 'leaf' },
+  { title: 'CATCH THE FISH!', startIcon: 'cat', goalIcon: 'fish' },
+  { title: 'HOP TO THE POND!', startIcon: 'frog', goalIcon: 'lilypad' },
 ];
 
+function normalizeMazeStyle(style) {
+  return MAZE_STYLE_IDS.has(style) ? style : 'classic';
+}
+
+function normalizeDifficulty(difficulty) {
+  return MAZE_DIFFICULTY_SIZES[difficulty] ? difficulty : 'medium';
+}
+
+function resolveMazeBaseHeight(mazeStyle, difficulty) {
+  const style = normalizeMazeStyle(mazeStyle);
+  const diff = normalizeDifficulty(difficulty);
+  if (style === 'long') {
+    return MAZE_LONG_CONFIGS[diff].defaultHeight;
+  }
+  if (style === 'treasure') {
+    return 580;
+  }
+  return 548;
+}
+
+function resolveLongMazeRows(difficulty, height) {
+  const cfg = MAZE_LONG_CONFIGS[normalizeDifficulty(difficulty)];
+  const compact = height < 420;
+  const topZoneH = compact ? 90 : 110;
+  const botZoneH = compact ? 52 : 62;
+  const availH = Math.max(96, height - topZoneH - botZoneH);
+  const cellW = Math.floor((CANVAS_WIDTH - 36) / cfg.cols);
+  const minComfortCell = Math.max(18, Math.floor(cellW * 0.78));
+  const maxRows = Math.max(4, Math.floor(availH / minComfortCell));
+  return Math.min(cfg.rows, maxRows);
+}
+
 /**
- * Generate a perfect spanning-tree maze using iterative randomized DFS.
+ * Generate a perfect spanning-tree square maze using iterative randomized DFS.
  * Every cell has walls { top, right, bottom, left }.
  */
 function generateMazeGrid(cols, rows, seed) {
@@ -282,12 +360,500 @@ function generateMazeGrid(cols, rows, seed) {
   return grid;
 }
 
+/**
+ * Build adjacency map for a square maze grid (interior passages only).
+ */
+function buildSquareAdjacency(grid, rows, cols) {
+  const adj = new Map();
+  const key = (r, c) => `${r},${c}`;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const list = [];
+      const cell = grid[r][c];
+      if (!cell.top && r > 0) list.push(key(r - 1, c));
+      if (!cell.right && c < cols - 1) list.push(key(r, c + 1));
+      if (!cell.bottom && r < rows - 1) list.push(key(r + 1, c));
+      if (!cell.left && c > 0) list.push(key(r, c - 1));
+      adj.set(key(r, c), list);
+    }
+  }
+  return adj;
+}
+
+/**
+ * Select `count` well-separated dead-end cells for Treasure Hunt mode using
+ * deterministic farthest-point sampling away from start (0,0) and goal (rows-1,cols-1).
+ */
+function selectTreasureCells(grid, rows, cols, count, seed) {
+  const rng = createRng(normalizeSeed(seed) ^ 0x9e3779b9);
+  const start = { r: 0, c: 0 };
+  const goal = { r: rows - 1, c: cols - 1 };
+
+  const deadEndsFar = [];
+  const deadEndsAll = [];
+  const fallbackCells = [];
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if ((r === 0 && c === 0) || (r === rows - 1 && c === cols - 1)) continue;
+      const cell = grid[r][c];
+      let degree = 0;
+      if (!cell.top && r > 0) degree++;
+      if (!cell.right && c < cols - 1) degree++;
+      if (!cell.bottom && r < rows - 1) degree++;
+      if (!cell.left && c > 0) degree++;
+
+      const distStart = r + c;
+      const distGoal = (rows - 1 - r) + (cols - 1 - c);
+      const entry = { r, c, degree, tie: rng() };
+
+      if (degree === 1) {
+        deadEndsAll.push(entry);
+        if (distStart >= 2 && distGoal >= 2) {
+          deadEndsFar.push(entry);
+        }
+      } else {
+        fallbackCells.push(entry);
+      }
+    }
+  }
+
+  let pool = deadEndsFar.length >= count ? deadEndsFar.slice() : deadEndsAll.slice();
+  if (pool.length < count) {
+    fallbackCells.sort((a, b) => a.degree - b.degree || a.tie - b.tie);
+    pool = pool.concat(fallbackCells);
+  }
+
+  const anchors = [start, goal];
+  const selected = [];
+  const used = new Set();
+
+  for (let k = 0; k < count && pool.length > 0; k++) {
+    let bestIdx = -1;
+    let bestScore = -1;
+
+    for (let i = 0; i < pool.length; i++) {
+      const cand = pool[i];
+      const id = `${cand.r},${cand.c}`;
+      if (used.has(id)) continue;
+
+      let minMan = Infinity;
+      let minEuc = Infinity;
+      for (const a of anchors) {
+        const man = Math.abs(cand.r - a.r) + Math.abs(cand.c - a.c);
+        const euc = Math.hypot(cand.r - a.r, cand.c - a.c);
+        if (man < minMan) minMan = man;
+        if (euc < minEuc) minEuc = euc;
+      }
+
+      const score = minMan * 10 + minEuc + cand.tie * 0.01;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx === -1) break;
+    const pick = pool[bestIdx];
+    used.add(`${pick.r},${pick.c}`);
+    anchors.push({ r: pick.r, c: pick.c });
+    selected.push({
+      r: pick.r,
+      c: pick.c,
+      kind: k % 2 === 0 ? 'star' : 'gem',
+    });
+  }
+
+  return selected;
+}
+
+/**
+ * Generate a polar concentric ring maze with power-of-2 angular subdivision so
+ * corridor widths stay uniform across radii.
+ *
+ * Ring 0 is the open circular GOAL center room (1 sector).
+ * Rings 1..numRings form a spanning tree starting from outer entrance (numRings, 0),
+ * with exactly ONE doorway carved into the center room from the farthest ring-1 cell.
+ */
+function generatePolarMaze(numRings, centerFactor, seed) {
+  const rng = createRng(seed);
+  const sectors = [1];
+
+  // Ring 1 starts at 8 sectors; double whenever inner arc width exceeds 1.8 * dr
+  for (let r = 1; r <= numRings; r++) {
+    if (r === 1) {
+      sectors.push(8);
+    } else {
+      const prevN = sectors[r - 1];
+      const rInUnits = centerFactor + (r - 1);
+      const arcUnits = (2 * Math.PI * rInUnits) / prevN;
+      sectors.push(arcUnits >= 1.8 ? prevN * 2 : prevN);
+    }
+  }
+
+  // Create cells for rings 0..numRings
+  const rings = sectors.map((count, r) =>
+    Array.from({ length: count }, (_, s) => ({
+      r,
+      s,
+      inwardWall: r > 0, // wall separating (r, s) from its inner parent on ring r-1
+      cwWall: r > 0,     // radial spoke separating (r, s) from (r, (s+1)%count)
+      visited: false,
+    }))
+  );
+
+  // Align outer entrance sector (numRings, 0) cleanly centered at 12 o'clock (-PI/2)
+  const outerN = sectors[numRings];
+  const baseAngle = -Math.PI / 2 - Math.PI / outerN;
+
+  // Build graph neighbors for rings 1..numRings (excluding center room 0 during DFS)
+  function getRingNeighbors(r, s) {
+    const n = sectors[r];
+    const list = [];
+    // CW and CCW neighbors in same ring
+    list.push({ nr: r, ns: (s + 1) % n, type: 'cw' });
+    list.push({ nr: r, ns: (s - 1 + n) % n, type: 'ccw' });
+
+    // Inward neighbor on ring r - 1 (only when r > 1; center room 0 connected after DFS)
+    if (r > 1) {
+      const ratio = sectors[r] / sectors[r - 1];
+      list.push({ nr: r - 1, ns: Math.floor(s / ratio), type: 'in' });
+    }
+
+    // Outward neighbor(s) on ring r + 1
+    if (r < numRings) {
+      const ratio = sectors[r + 1] / sectors[r];
+      for (let k = 0; k < ratio; k++) {
+        list.push({ nr: r + 1, ns: s * ratio + k, type: 'out' });
+      }
+    }
+    return list;
+  }
+
+  // Iterative randomized DFS spanning tree over rings 1..numRings from outer entrance (numRings, 0)
+  const startCell = [numRings, 0];
+  const stack = [startCell];
+  rings[numRings][0].visited = true;
+
+  const adj = new Map();
+  const key = (r, s) => `${r}:${s}`;
+  for (let r = 0; r <= numRings; r++) {
+    for (let s = 0; s < sectors[r]; s++) {
+      adj.set(key(r, s), []);
+    }
+  }
+
+  while (stack.length > 0) {
+    const [r, s] = stack[stack.length - 1];
+    const unvisited = getRingNeighbors(r, s).filter((nb) => !rings[nb.nr][nb.ns].visited);
+
+    if (unvisited.length === 0) {
+      stack.pop();
+      continue;
+    }
+
+    const pick = unvisited[Math.floor(rng() * unvisited.length)];
+    if (pick.type === 'cw') {
+      rings[r][s].cwWall = false;
+    } else if (pick.type === 'ccw') {
+      rings[pick.nr][pick.ns].cwWall = false;
+    } else if (pick.type === 'in') {
+      rings[r][s].inwardWall = false;
+    } else if (pick.type === 'out') {
+      rings[pick.nr][pick.ns].inwardWall = false;
+    }
+
+    adj.get(key(r, s)).push(key(pick.nr, pick.ns));
+    adj.get(key(pick.nr, pick.ns)).push(key(r, s));
+    rings[pick.nr][pick.ns].visited = true;
+    stack.push([pick.nr, pick.ns]);
+  }
+
+  // BFS from outer entrance (numRings, 0) to pick the farthest ring-1 sector for the
+  // single doorway into center GOAL room (0, 0) so solution is always rewarding!
+  const dist = new Map();
+  const queue = [key(numRings, 0)];
+  dist.set(key(numRings, 0), 0);
+  for (let head = 0; head < queue.length; head++) {
+    const cur = queue[head];
+    const d = dist.get(cur);
+    for (const nxt of adj.get(cur)) {
+      if (!dist.has(nxt)) {
+        dist.set(nxt, d + 1);
+        queue.push(nxt);
+      }
+    }
+  }
+
+  let bestSector = 0;
+  let bestDist = -1;
+  for (let s = 0; s < sectors[1]; s++) {
+    const d = dist.get(key(1, s)) ?? 0;
+    if (d > bestDist) {
+      bestDist = d;
+      bestSector = s;
+    }
+  }
+
+  rings[1][bestSector].inwardWall = false;
+  rings[0][0].visited = true;
+  adj.get(key(1, bestSector)).push(key(0, 0));
+  adj.get(key(0, 0)).push(key(1, bestSector));
+
+  return {
+    numRings,
+    centerFactor,
+    sectors,
+    rings,
+    baseAngle,
+    entranceSector: 0,
+    goalDoorSector: bestSector,
+    adjacency: adj,
+    startId: key(numRings, 0),
+    goalId: key(0, 0),
+  };
+}
+
+/**
+ * Odd-r pointy-top hexagon neighbor offsets for edges 0..5 (clockwise from top vertex):
+ *   0: NE (v0->v1), 1: E (v1->v2), 2: SE (v2->v3),
+ *   3: SW (v3->v4), 4: W (v4->v5), 5: NW (v5->v0)
+ */
+const HEX_DIRS_EVEN = [
+  { dr: -1, dc: 0, opp: 3 },  // 0: NE
+  { dr: 0, dc: 1, opp: 4 },   // 1: E
+  { dr: 1, dc: 0, opp: 5 },   // 2: SE
+  { dr: 1, dc: -1, opp: 0 },  // 3: SW
+  { dr: 0, dc: -1, opp: 1 },  // 4: W
+  { dr: -1, dc: -1, opp: 2 }, // 5: NW
+];
+
+const HEX_DIRS_ODD = [
+  { dr: -1, dc: 1, opp: 3 },  // 0: NE
+  { dr: 0, dc: 1, opp: 4 },   // 1: E
+  { dr: 1, dc: 1, opp: 5 },   // 2: SE
+  { dr: 1, dc: 0, opp: 0 },   // 3: SW
+  { dr: 0, dc: -1, opp: 1 },  // 4: W
+  { dr: -1, dc: 0, opp: 2 },  // 5: NW
+];
+
+function getHexDirs(row) {
+  return row % 2 === 0 ? HEX_DIRS_EVEN : HEX_DIRS_ODD;
+}
+
+/**
+ * Generate a 6-neighbor odd-r hexagonal honeycomb spanning-tree maze via iterative DFS.
+ * Entrance opens Edge 5 (NW) on top-left hex (0, 0).
+ * Exit opens Edge 2 (SE) on bottom-right hex (rows - 1, cols - 1).
+ */
+function generateHexMaze(cols, rows, seed) {
+  const rng = createRng(seed);
+  const grid = Array.from({ length: rows }, () =>
+    Array.from({ length: cols }, () => ({
+      walls: [true, true, true, true, true, true],
+      visited: false,
+    }))
+  );
+
+  const adj = new Map();
+  const key = (r, c) => `${r},${c}`;
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      adj.set(key(r, c), []);
+    }
+  }
+
+  const stack = [[0, 0]];
+  grid[0][0].visited = true;
+
+  while (stack.length > 0) {
+    const [r, c] = stack[stack.length - 1];
+    const dirs = getHexDirs(r);
+    const neighbors = [];
+
+    for (let edge = 0; edge < 6; edge++) {
+      const d = dirs[edge];
+      const nr = r + d.dr;
+      const nc = c + d.dc;
+      if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && !grid[nr][nc].visited) {
+        neighbors.push({ nr, nc, edge, opp: d.opp });
+      }
+    }
+
+    if (neighbors.length === 0) {
+      stack.pop();
+      continue;
+    }
+
+    const pick = neighbors[Math.floor(rng() * neighbors.length)];
+    grid[r][c].walls[pick.edge] = false;
+    grid[pick.nr][pick.nc].walls[pick.opp] = false;
+    grid[pick.nr][pick.nc].visited = true;
+
+    adj.get(key(r, c)).push(key(pick.nr, pick.nc));
+    adj.get(key(pick.nr, pick.nc)).push(key(r, c));
+    stack.push([pick.nr, pick.nc]);
+  }
+
+  // Open top-left entrance (NW edge 5) and bottom-right exit (SE edge 2)
+  grid[0][0].walls[5] = false;
+  grid[rows - 1][cols - 1].walls[2] = false;
+
+  return {
+    cols,
+    rows,
+    grid,
+    adjacency: adj,
+    startId: key(0, 0),
+    goalId: key(rows - 1, cols - 1),
+  };
+}
+
+/**
+ * Pure graph builder used by both the renderer and verification checks so every
+ * maze style's exact graph topology can be inspected and BFS-verified.
+ */
+export function generateMazeGraph({
+  style = 'classic',
+  difficulty = 'medium',
+  seed = 1,
+  maxHeightPx,
+} = {}) {
+  const normStyle = normalizeMazeStyle(style);
+  const normDiff = normalizeDifficulty(difficulty);
+  const baseH = resolveMazeBaseHeight(normStyle, normDiff);
+  const height =
+    typeof maxHeightPx === 'number' && Number.isFinite(maxHeightPx) && maxHeightPx >= 320
+      ? Math.min(baseH, Math.round(maxHeightPx))
+      : baseH;
+
+  if (normStyle === 'circle') {
+    const cfg = MAZE_CIRCLE_CONFIGS[normDiff];
+    const polar = generatePolarMaze(cfg.rings, cfg.centerFactor, seed);
+    return {
+      style: 'circle',
+      difficulty: normDiff,
+      height,
+      ...polar,
+    };
+  }
+
+  if (normStyle === 'hex') {
+    const cfg = MAZE_HEX_CONFIGS[normDiff];
+    const hex = generateHexMaze(cfg.cols, cfg.rows, seed);
+    return {
+      style: 'hex',
+      difficulty: normDiff,
+      height,
+      ...hex,
+    };
+  }
+
+  if (normStyle === 'long') {
+    const cfg = MAZE_LONG_CONFIGS[normDiff];
+    const rows = resolveLongMazeRows(normDiff, height);
+    const grid = generateMazeGrid(cfg.cols, rows, seed);
+    return {
+      style: 'long',
+      difficulty: normDiff,
+      height,
+      cols: cfg.cols,
+      rows,
+      grid,
+      adjacency: buildSquareAdjacency(grid, rows, cfg.cols),
+      startId: '0,0',
+      goalId: `${rows - 1},${cfg.cols - 1}`,
+    };
+  }
+
+  if (normStyle === 'treasure') {
+    const cfg = MAZE_TREASURE_CONFIGS[normDiff];
+    const grid = generateMazeGrid(cfg.cols, cfg.rows, seed);
+    const treasures = selectTreasureCells(grid, cfg.rows, cfg.cols, cfg.treasures, seed);
+    return {
+      style: 'treasure',
+      difficulty: normDiff,
+      height,
+      cols: cfg.cols,
+      rows: cfg.rows,
+      grid,
+      treasures,
+      adjacency: buildSquareAdjacency(grid, cfg.rows, cfg.cols),
+      startId: '0,0',
+      goalId: `${cfg.rows - 1},${cfg.cols - 1}`,
+    };
+  }
+
+  const cfg = MAZE_DIFFICULTY_SIZES[normDiff];
+  const grid = generateMazeGrid(cfg.cols, cfg.rows, seed);
+  return {
+    style: 'classic',
+    difficulty: normDiff,
+    height,
+    cols: cfg.cols,
+    rows: cfg.rows,
+    grid,
+    adjacency: buildSquareAdjacency(grid, cfg.rows, cfg.cols),
+    startId: '0,0',
+    goalId: `${cfg.rows - 1},${cfg.cols - 1}`,
+  };
+}
+
+function drawCollectibleGem(ctx, cx, cy, r, lineWidth = 2.2) {
+  const rad = Math.max(4, r);
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Classic faceted diamond gem silhouette
+  ctx.beginPath();
+  ctx.moveTo(-rad * 0.56, -rad * 0.78);
+  ctx.lineTo(rad * 0.56, -rad * 0.78);
+  ctx.lineTo(rad * 0.96, -rad * 0.16);
+  ctx.lineTo(0, rad * 0.96);
+  ctx.lineTo(-rad * 0.96, -rad * 0.16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Crisp facet line across crown + central sparkle facet
+  ctx.lineWidth = Math.max(1.5, lineWidth * 0.72);
+  ctx.beginPath();
+  ctx.moveTo(-rad * 0.92, -rad * 0.16);
+  ctx.lineTo(rad * 0.92, -rad * 0.16);
+  ctx.moveTo(-rad * 0.36, -rad * 0.78);
+  ctx.lineTo(-rad * 0.32, -rad * 0.16);
+  ctx.lineTo(0, rad * 0.92);
+  ctx.moveTo(rad * 0.36, -rad * 0.78);
+  ctx.lineTo(rad * 0.32, -rad * 0.16);
+  ctx.lineTo(0, rad * 0.92);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawCollectibleToken(ctx, kind, cx, cy, r, lineWidth) {
+  const rad = Math.max(4.5, r);
+  const lw = lineWidth ?? Math.max(1.8, Math.min(2.6, rad * 0.24));
+  if (kind === 'gem') {
+    drawCollectibleGem(ctx, cx, cy, rad, lw);
+  } else {
+    drawStarIcon(ctx, cx, cy, rad, rad * 0.46, '#ffffff', lw);
+  }
+}
+
 function drawMiniMazeIcon(ctx, kind, cx, cy, r) {
+  const rad = Math.max(6, Number(r) || 14);
+  const lw = Math.max(2, Math.min(3, rad * 0.18));
+
   ctx.save();
   ctx.translate(cx, cy);
   ctx.strokeStyle = '#000000';
   ctx.fillStyle = '#ffffff';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = lw;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
@@ -295,158 +861,528 @@ function drawMiniMazeIcon(ctx, kind, cx, cy, r) {
     case 'possum': {
       // Cute mini possum head
       ctx.beginPath();
-      ctx.ellipse(-r * 0.65, -r * 0.62, r * 0.34, r * 0.42, -0.3, 0, Math.PI * 2);
+      ctx.ellipse(-rad * 0.65, -rad * 0.62, rad * 0.34, rad * 0.42, -0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
-      ctx.ellipse(r * 0.65, -r * 0.62, r * 0.34, r * 0.42, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(rad * 0.65, -rad * 0.62, rad * 0.34, rad * 0.42, 0.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
-      ctx.ellipse(0, 0.05 * r, r * 0.85, r * 0.72, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0.05 * rad, rad * 0.85, rad * 0.72, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#000000';
       ctx.beginPath();
-      ctx.arc(-r * 0.32, -r * 0.08, r * 0.14, 0, Math.PI * 2);
-      ctx.arc(r * 0.32, -r * 0.08, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(-rad * 0.32, -rad * 0.08, rad * 0.14, 0, Math.PI * 2);
+      ctx.arc(rad * 0.32, -rad * 0.08, rad * 0.14, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(0, r * 0.2, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(0, rad * 0.2, rad * 0.14, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
     case 'apple': {
       ctx.beginPath();
-      ctx.moveTo(0, -r * 0.6);
-      ctx.bezierCurveTo(r * 0.75, -r * 0.9, r * 1.05, r * 0.2, r * 0.4, r * 0.82);
-      ctx.quadraticCurveTo(0, r * 0.95, -r * 0.4, r * 0.82);
-      ctx.bezierCurveTo(-r * 1.05, r * 0.2, -r * 0.75, -r * 0.9, 0, -r * 0.6);
+      ctx.moveTo(0, -rad * 0.6);
+      ctx.bezierCurveTo(rad * 0.75, -rad * 0.9, rad * 1.05, rad * 0.2, rad * 0.4, rad * 0.82);
+      ctx.quadraticCurveTo(0, rad * 0.95, -rad * 0.4, rad * 0.82);
+      ctx.bezierCurveTo(-rad * 1.05, rad * 0.2, -rad * 0.75, -rad * 0.9, 0, -rad * 0.6);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       // Stem + leaf
       ctx.beginPath();
-      ctx.moveTo(0, -r * 0.6);
-      ctx.quadraticCurveTo(r * 0.08, -r * 1.05, r * 0.3, -r * 1.05);
+      ctx.moveTo(0, -rad * 0.6);
+      ctx.quadraticCurveTo(rad * 0.08, -rad * 1.05, rad * 0.3, -rad * 1.05);
       ctx.stroke();
       ctx.beginPath();
-      ctx.ellipse(r * 0.42, -r * 0.82, r * 0.28, r * 0.14, -0.4, 0, Math.PI * 2);
+      ctx.ellipse(rad * 0.42, -rad * 0.82, rad * 0.28, rad * 0.14, -0.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       break;
     }
     case 'rocket': {
       ctx.beginPath();
-      ctx.moveTo(0, -r);
-      ctx.quadraticCurveTo(r * 0.65, -r * 0.3, r * 0.48, r * 0.65);
-      ctx.lineTo(-r * 0.48, r * 0.65);
-      ctx.quadraticCurveTo(-r * 0.65, -r * 0.3, 0, -r);
+      ctx.moveTo(0, -rad);
+      ctx.quadraticCurveTo(rad * 0.65, -rad * 0.3, rad * 0.48, rad * 0.65);
+      ctx.lineTo(-rad * 0.48, rad * 0.65);
+      ctx.quadraticCurveTo(-rad * 0.65, -rad * 0.3, 0, -rad);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       // Fins
       ctx.beginPath();
-      ctx.moveTo(-r * 0.48, r * 0.25);
-      ctx.lineTo(-r * 0.88, r * 0.75);
-      ctx.lineTo(-r * 0.44, r * 0.62);
-      ctx.moveTo(r * 0.48, r * 0.25);
-      ctx.lineTo(r * 0.88, r * 0.75);
-      ctx.lineTo(r * 0.44, r * 0.62);
+      ctx.moveTo(-rad * 0.48, rad * 0.25);
+      ctx.lineTo(-rad * 0.88, rad * 0.75);
+      ctx.lineTo(-rad * 0.44, rad * 0.62);
+      ctx.moveTo(rad * 0.48, rad * 0.25);
+      ctx.lineTo(rad * 0.88, rad * 0.75);
+      ctx.lineTo(rad * 0.44, rad * 0.62);
       ctx.stroke();
       // Window
       ctx.beginPath();
-      ctx.arc(0, -r * 0.05, r * 0.24, 0, Math.PI * 2);
+      ctx.arc(0, -rad * 0.05, rad * 0.24, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case 'planet': {
+      // Back half of Saturn ring
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rad * 0.96, rad * 0.28, -0.35, Math.PI, Math.PI * 2);
+      ctx.stroke();
+      // Planet sphere
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Subtle crater & band
+      ctx.beginPath();
+      ctx.arc(-rad * 0.16, -rad * 0.18, rad * 0.13, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rad * 0.22, rad * 0.22, rad * 0.09, 0, Math.PI * 2);
+      ctx.stroke();
+      // Front half of Saturn ring crossing across sphere
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rad * 0.96, rad * 0.28, -0.35, 0, Math.PI);
       ctx.stroke();
       break;
     }
     case 'star': {
-      drawStarIcon(ctx, 0, 0, r, r * 0.46, '#ffffff', 3);
+      drawStarIcon(ctx, 0, 0, rad, rad * 0.46, '#ffffff', lw);
       break;
     }
     case 'mouse': {
       // Big round mouse ears
       ctx.beginPath();
-      ctx.arc(-r * 0.62, -r * 0.55, r * 0.42, 0, Math.PI * 2);
+      ctx.arc(-rad * 0.62, -rad * 0.55, rad * 0.42, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(r * 0.62, -r * 0.55, r * 0.42, 0, Math.PI * 2);
+      ctx.arc(rad * 0.62, -rad * 0.55, rad * 0.42, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       // Pointy face
       ctx.beginPath();
-      ctx.moveTo(-r * 0.72, -r * 0.15);
-      ctx.quadraticCurveTo(0, -r * 0.65, r * 0.72, -r * 0.15);
-      ctx.quadraticCurveTo(r * 0.5, r * 0.75, 0, r * 0.88);
-      ctx.quadraticCurveTo(-r * 0.5, r * 0.75, -r * 0.72, -r * 0.15);
+      ctx.moveTo(-rad * 0.72, -rad * 0.15);
+      ctx.quadraticCurveTo(0, -rad * 0.65, rad * 0.72, -rad * 0.15);
+      ctx.quadraticCurveTo(rad * 0.5, rad * 0.75, 0, rad * 0.88);
+      ctx.quadraticCurveTo(-rad * 0.5, rad * 0.75, -rad * 0.72, -rad * 0.15);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#000000';
       ctx.beginPath();
-      ctx.arc(-r * 0.26, -r * 0.05, r * 0.12, 0, Math.PI * 2);
-      ctx.arc(r * 0.26, -r * 0.05, r * 0.12, 0, Math.PI * 2);
-      ctx.arc(0, r * 0.78, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(-rad * 0.26, -rad * 0.05, rad * 0.12, 0, Math.PI * 2);
+      ctx.arc(rad * 0.26, -rad * 0.05, rad * 0.12, 0, Math.PI * 2);
+      ctx.arc(0, rad * 0.78, rad * 0.14, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
     case 'cheese': {
       ctx.beginPath();
-      ctx.moveTo(-r * 0.88, r * 0.65);
-      ctx.lineTo(r * 0.88, r * 0.65);
-      ctx.lineTo(r * 0.88, -r * 0.15);
-      ctx.lineTo(-r * 0.35, -r * 0.78);
-      ctx.lineTo(-r * 0.88, -r * 0.1);
+      ctx.moveTo(-rad * 0.88, rad * 0.65);
+      ctx.lineTo(rad * 0.88, rad * 0.65);
+      ctx.lineTo(rad * 0.88, -rad * 0.15);
+      ctx.lineTo(-rad * 0.35, -rad * 0.78);
+      ctx.lineTo(-rad * 0.88, -rad * 0.1);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(-r * 0.88, -r * 0.1);
-      ctx.lineTo(r * 0.88, -r * 0.15);
+      ctx.moveTo(-rad * 0.88, -rad * 0.1);
+      ctx.lineTo(rad * 0.88, -rad * 0.15);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(-r * 0.25, r * 0.26, r * 0.18, 0, Math.PI * 2);
-      ctx.arc(r * 0.35, r * 0.34, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(-rad * 0.25, rad * 0.26, rad * 0.18, 0, Math.PI * 2);
+      ctx.arc(rad * 0.35, rad * 0.34, rad * 0.14, 0, Math.PI * 2);
       ctx.stroke();
       break;
     }
     case 'dino': {
       ctx.beginPath();
-      ctx.arc(-r * 0.1, 0, r * 0.72, Math.PI * 0.2, Math.PI * 1.85);
-      ctx.lineTo(r * 0.85, -r * 0.22);
-      ctx.quadraticCurveTo(r * 0.92, r * 0.4, r * 0.22, r * 0.56);
+      ctx.arc(-rad * 0.1, 0, rad * 0.72, Math.PI * 0.2, Math.PI * 1.85);
+      ctx.lineTo(rad * 0.85, -rad * 0.22);
+      ctx.quadraticCurveTo(rad * 0.92, rad * 0.4, rad * 0.22, rad * 0.56);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#000000';
       ctx.beginPath();
-      ctx.arc(r * 0.12, -r * 0.24, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(rad * 0.12, -rad * 0.24, rad * 0.14, 0, Math.PI * 2);
       ctx.fill();
       ctx.beginPath();
-      ctx.moveTo(r * 0.28, r * 0.16);
-      ctx.lineTo(r * 0.78, r * 0.12);
+      ctx.moveTo(rad * 0.28, rad * 0.16);
+      ctx.lineTo(rad * 0.78, rad * 0.12);
       ctx.stroke();
       break;
     }
     case 'egg': {
       ctx.beginPath();
-      ctx.ellipse(0, r * 0.08, r * 0.68, r * 0.86, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, rad * 0.08, rad * 0.68, rad * 0.86, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       // Cute crack zigzag & spot
       ctx.beginPath();
-      ctx.moveTo(-r * 0.62, -r * 0.04);
-      ctx.lineTo(-r * 0.2, -r * 0.24);
-      ctx.lineTo(r * 0.12, r * 0.04);
-      ctx.lineTo(r * 0.64, -r * 0.16);
+      ctx.moveTo(-rad * 0.62, -rad * 0.04);
+      ctx.lineTo(-rad * 0.2, -rad * 0.24);
+      ctx.lineTo(rad * 0.12, rad * 0.04);
+      ctx.lineTo(rad * 0.64, -rad * 0.16);
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(-r * 0.15, r * 0.42, r * 0.16, 0, Math.PI * 2);
+      ctx.arc(-rad * 0.15, rad * 0.42, rad * 0.16, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    }
+    case 'bee': {
+      // Cute top wings
+      ctx.beginPath();
+      ctx.ellipse(-rad * 0.22, -rad * 0.54, rad * 0.28, rad * 0.36, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(rad * 0.18, -rad * 0.54, rad * 0.26, rad * 0.34, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Tiny stinger on left
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.68, rad * 0.02);
+      ctx.lineTo(-rad * 0.96, rad * 0.12);
+      ctx.lineTo(-rad * 0.68, rad * 0.24);
+      ctx.closePath();
+      ctx.fill();
+      // Plump striped bee body
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(rad * 0.04, rad * 0.12, rad * 0.74, rad * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Bold vertical stripes clipped mathematically inside body oval
+      ctx.lineWidth = Math.max(2.4, lw * 1.15);
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.26, -rad * 0.34);
+      ctx.lineTo(-rad * 0.26, rad * 0.58);
+      ctx.moveTo(rad * 0.08, -rad * 0.39);
+      ctx.lineTo(rad * 0.08, rad * 0.63);
+      ctx.stroke();
+      // Happy eye + little antenna
+      ctx.lineWidth = lw;
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(rad * 0.46, rad * 0.02, rad * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(rad * 0.52, -rad * 0.26);
+      ctx.quadraticCurveTo(rad * 0.72, -rad * 0.64, rad * 0.88, -rad * 0.56);
+      ctx.stroke();
+      break;
+    }
+    case 'flower': {
+      // 6 plump petals around center
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3 - Math.PI / 6;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * rad * 0.52, Math.sin(a) * rad * 0.52, rad * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Crisp white center + happy center dot
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'pirate': {
+      // Round pirate face
+      ctx.beginPath();
+      ctx.arc(0, rad * 0.18, rad * 0.66, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Classic dark tricorn pirate hat
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.92, -rad * 0.18);
+      ctx.quadraticCurveTo(-rad * 0.62, -rad * 0.92, 0, -rad * 0.88);
+      ctx.quadraticCurveTo(rad * 0.62, -rad * 0.92, rad * 0.92, -rad * 0.18);
+      ctx.quadraticCurveTo(0, -rad * 0.36, -rad * 0.92, -rad * 0.18);
+      ctx.closePath();
+      ctx.fill();
+      // Crisp white X badge on hat
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.8, lw * 0.72);
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.16, -rad * 0.66);
+      ctx.lineTo(rad * 0.16, -rad * 0.42);
+      ctx.moveTo(rad * 0.16, -rad * 0.66);
+      ctx.lineTo(-rad * 0.16, -rad * 0.42);
+      ctx.stroke();
+      // Eye + eyepatch + diagonal strap + pirate grin
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.56, -rad * 0.08);
+      ctx.lineTo(rad * 0.52, rad * 0.24);
+      ctx.stroke();
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(-rad * 0.26, rad * 0.12, rad * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(rad * 0.24, rad * 0.14, rad * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, rad * 0.36, rad * 0.26, 0.2, Math.PI - 0.2);
+      ctx.stroke();
+      break;
+    }
+    case 'chest': {
+      // Domed lid + sturdy box
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.84, -rad * 0.08);
+      ctx.quadraticCurveTo(-rad * 0.84, -rad * 0.78, 0, -rad * 0.78);
+      ctx.quadraticCurveTo(rad * 0.84, -rad * 0.78, rad * 0.84, -rad * 0.08);
+      ctx.lineTo(rad * 0.84, rad * 0.72);
+      ctx.lineTo(-rad * 0.84, rad * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Horizontal seam + vertical iron straps
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.84, -rad * 0.08);
+      ctx.lineTo(rad * 0.84, -rad * 0.08);
+      ctx.moveTo(-rad * 0.44, -rad * 0.64);
+      ctx.lineTo(-rad * 0.44, rad * 0.72);
+      ctx.moveTo(rad * 0.44, -rad * 0.64);
+      ctx.lineTo(rad * 0.44, rad * 0.72);
+      ctx.stroke();
+      // Center lock clasp
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-rad * 0.18, -rad * 0.24, rad * 0.36, rad * 0.38);
+      ctx.strokeRect(-rad * 0.18, -rad * 0.24, rad * 0.36, rad * 0.38);
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(0, -rad * 0.04, rad * 0.08, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'puppy': {
+      // Floppy puppy ears on left & right
+      ctx.beginPath();
+      ctx.ellipse(-rad * 0.72, rad * 0.04, rad * 0.26, rad * 0.54, 0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(rad * 0.72, rad * 0.04, rad * 0.26, rad * 0.54, -0.24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Round puppy head
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 0.68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Eyes + big cute nose + smile
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(-rad * 0.26, -rad * 0.14, rad * 0.12, 0, Math.PI * 2);
+      ctx.arc(rad * 0.26, -rad * 0.14, rad * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, rad * 0.14, rad * 0.2, rad * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, rad * 0.26);
+      ctx.lineTo(0, rad * 0.4);
+      ctx.moveTo(-rad * 0.22, rad * 0.38);
+      ctx.quadraticCurveTo(0, rad * 0.56, rad * 0.22, rad * 0.38);
+      ctx.stroke();
+      break;
+    }
+    case 'bone': {
+      // Single continuous crisp dog bone silhouette (zero internal seams)
+      const kr = rad * 0.27;
+      const ky = rad * 0.22;
+      const sx = rad * 0.56;
+      const sy = rad * 0.15;
+      const aIn = Math.asin((ky - sy) / kr);
+      const aOut = Math.asin(ky / kr);
+      ctx.beginPath();
+      ctx.arc(sx, -ky, kr, Math.PI - aIn, aOut, false);
+      ctx.arc(sx, ky, kr, -aOut, Math.PI + aIn, false);
+      ctx.arc(-sx, ky, kr, -aIn, Math.PI + aOut, false);
+      ctx.arc(-sx, -ky, kr, Math.PI - aOut, aIn, false);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+    case 'koala': {
+      // Big fluffy round koala ears
+      ctx.beginPath();
+      ctx.arc(-rad * 0.68, -rad * 0.28, rad * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rad * 0.68, -rad * 0.28, rad * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Round koala face
+      ctx.beginPath();
+      ctx.arc(0, rad * 0.08, rad * 0.68, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Wide-set dot eyes + iconic big oval koala nose
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(-rad * 0.34, -rad * 0.04, rad * 0.11, 0, Math.PI * 2);
+      ctx.arc(rad * 0.34, -rad * 0.04, rad * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.ellipse(0, rad * 0.18, rad * 0.21, rad * 0.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'leaf': {
+      // Eucalyptus leaf tilted gently
+      ctx.rotate(-0.42);
+      ctx.beginPath();
+      ctx.moveTo(0, -rad * 0.92);
+      ctx.quadraticCurveTo(rad * 0.72, -rad * 0.15, 0, rad * 0.68);
+      ctx.quadraticCurveTo(-rad * 0.72, -rad * 0.15, 0, -rad * 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Stem + midrib + side veins
+      ctx.beginPath();
+      ctx.moveTo(0, -rad * 0.58);
+      ctx.lineTo(0, rad * 0.96);
+      ctx.moveTo(0, -rad * 0.18);
+      ctx.lineTo(rad * 0.28, -rad * 0.36);
+      ctx.moveTo(0, -rad * 0.18);
+      ctx.lineTo(-rad * 0.28, -rad * 0.36);
+      ctx.moveTo(0, rad * 0.18);
+      ctx.lineTo(rad * 0.32, 0);
+      ctx.moveTo(0, rad * 0.18);
+      ctx.lineTo(-rad * 0.32, 0);
+      ctx.stroke();
+      break;
+    }
+    case 'cat': {
+      // Pointy cat ears + round head
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.66, -rad * 0.18);
+      ctx.lineTo(-rad * 0.62, -rad * 0.88);
+      ctx.lineTo(-rad * 0.16, -rad * 0.56);
+      ctx.quadraticCurveTo(0, -rad * 0.64, rad * 0.16, -rad * 0.56);
+      ctx.lineTo(rad * 0.62, -rad * 0.88);
+      ctx.lineTo(rad * 0.66, -rad * 0.18);
+      ctx.quadraticCurveTo(rad * 0.76, rad * 0.72, 0, rad * 0.76);
+      ctx.quadraticCurveTo(-rad * 0.76, rad * 0.72, -rad * 0.66, -rad * 0.18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Eyes + tiny triangle nose + whiskers
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(-rad * 0.28, -rad * 0.04, rad * 0.11, 0, Math.PI * 2);
+      ctx.arc(rad * 0.28, -rad * 0.04, rad * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.12, rad * 0.16);
+      ctx.lineTo(rad * 0.12, rad * 0.16);
+      ctx.lineTo(0, rad * 0.3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.8, lw * 0.75);
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.44, rad * 0.18);
+      ctx.lineTo(-rad * 0.92, rad * 0.1);
+      ctx.moveTo(-rad * 0.44, rad * 0.32);
+      ctx.lineTo(-rad * 0.9, rad * 0.42);
+      ctx.moveTo(rad * 0.44, rad * 0.18);
+      ctx.lineTo(rad * 0.92, rad * 0.1);
+      ctx.moveTo(rad * 0.44, rad * 0.32);
+      ctx.lineTo(rad * 0.9, rad * 0.42);
+      ctx.stroke();
+      break;
+    }
+    case 'fish': {
+      // Forked tail fin
+      ctx.beginPath();
+      ctx.moveTo(-rad * 0.34, 0);
+      ctx.lineTo(-rad * 0.92, -rad * 0.48);
+      ctx.lineTo(-rad * 0.76, 0);
+      ctx.lineTo(-rad * 0.92, rad * 0.48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Plump swimming fish body
+      ctx.beginPath();
+      ctx.ellipse(rad * 0.18, 0, rad * 0.7, rad * 0.48, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Gill arc + dot eye
+      ctx.beginPath();
+      ctx.arc(rad * 0.26, 0, rad * 0.28, Math.PI * 0.72, Math.PI * 1.28);
+      ctx.stroke();
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(rad * 0.52, -rad * 0.1, rad * 0.12, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'frog': {
+      // Two big raised frog eyes on top
+      ctx.beginPath();
+      ctx.arc(-rad * 0.42, -rad * 0.48, rad * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rad * 0.42, -rad * 0.48, rad * 0.32, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Wide friendly oval frog head
+      ctx.beginPath();
+      ctx.ellipse(0, rad * 0.14, rad * 0.84, rad * 0.56, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Eye pupils + big wide cheerful grin
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.arc(-rad * 0.42, -rad * 0.48, rad * 0.13, 0, Math.PI * 2);
+      ctx.arc(rad * 0.42, -rad * 0.48, rad * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(0, rad * 0.08, rad * 0.48, 0.25, Math.PI - 0.25);
+      ctx.stroke();
+      break;
+    }
+    case 'lilypad': {
+      // Classic notched round lilypad
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.arc(0, 0, rad * 0.86, 0.34, Math.PI * 2 - 0.34, false);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Radial veins
+      ctx.lineWidth = Math.max(1.8, lw * 0.72);
+      ctx.beginPath();
+      for (const a of [1.15, 2.15, 3.14, 4.13, 5.13]) {
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(a) * rad * 0.62, Math.sin(a) * rad * 0.62);
+      }
       ctx.stroke();
       break;
     }
     default:
+      drawStarIcon(ctx, 0, 0, rad, rad * 0.46, '#ffffff', lw);
       break;
   }
 
@@ -454,6 +1390,7 @@ function drawMiniMazeIcon(ctx, kind, cx, cy, r) {
 }
 
 function drawDownArrow(ctx, cx, yTop, yBot) {
+  const safeBot = Math.max(yTop + 8, yBot);
   ctx.save();
   ctx.strokeStyle = '#000000';
   ctx.fillStyle = '#000000';
@@ -461,69 +1398,27 @@ function drawDownArrow(ctx, cx, yTop, yBot) {
   ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(cx, yTop);
-  ctx.lineTo(cx, yBot - 5);
+  ctx.lineTo(cx, safeBot - 5);
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.moveTo(cx, yBot);
-  ctx.lineTo(cx - 7, yBot - 10);
-  ctx.lineTo(cx + 7, yBot - 10);
+  ctx.moveTo(cx, safeBot);
+  ctx.lineTo(cx - 7, safeBot - 10);
+  ctx.lineTo(cx + 7, safeBot - 10);
   ctx.closePath();
   ctx.fill();
   ctx.restore();
 }
 
-function renderMaze(ctx, width, height, { difficulty, variant, seed }) {
-  const cfg = MAZE_DIFFICULTY_SIZES[difficulty] || MAZE_DIFFICULTY_SIZES.medium;
-  const theme = MAZE_THEMES[((variant % MAZE_THEMES.length) + MAZE_THEMES.length) % MAZE_THEMES.length];
-  const grid = generateMazeGrid(cfg.cols, cfg.rows, seed);
-
-  // Header bar + difficulty badge
-  const headerY = 12;
-  const headerH = 42;
-  drawHeaderBanner(ctx, theme.title, headerY, headerH, 19);
-
-  // Difficulty pill just below header on right
-  ctx.save();
-  ctx.font = `700 13px ${FONT_BODY}`;
-  ctx.fillStyle = '#000000';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`LEVEL: ${cfg.label}`, width - 20, headerY + headerH + 22);
-  ctx.restore();
-
-  // Compute generous square maze area that respects height cleanly
-  const topZoneH = headerY + headerH + 56;
-  const botZoneH = 62;
-  const maxMazeSize = Math.min(width - 36, height - topZoneH - botZoneH);
-  const cellSize = Math.floor(maxMazeSize / cfg.cols);
-  const mazeW = cellSize * cfg.cols;
-  const mazeH = cellSize * cfg.rows;
-  const offsetX = Math.floor((width - mazeW) / 2);
-  const offsetY = Math.floor(topZoneH + (height - topZoneH - botZoneH - mazeH) / 2);
-
-  // START icon + arrow aligned directly over entrance cell (0, 0)
-  const startCenterX = offsetX + cellSize * 0.5;
-  const startIconX = Math.max(40, startCenterX);
-  drawMiniMazeIcon(ctx, theme.startIcon, startIconX, offsetY - 36, 17);
-  ctx.save();
-  ctx.font = `800 13px ${FONT_DISPLAY}`;
-  ctx.fillStyle = '#000000';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('START', startIconX + 24, offsetY - 36);
-  ctx.restore();
-  drawDownArrow(ctx, startCenterX, offsetY - 17, offsetY - 3);
-
-  // Draw crisp maze walls
+function drawSquareMazeWalls(ctx, grid, rows, cols, offsetX, offsetY, cellSize, wallWidth) {
   ctx.save();
   ctx.strokeStyle = '#000000';
-  ctx.lineWidth = cfg.wallWidth;
+  ctx.lineWidth = wallWidth;
   ctx.lineCap = 'square';
   ctx.beginPath();
 
-  for (let r = 0; r < cfg.rows; r++) {
-    for (let c = 0; c < cfg.cols; c++) {
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
       const cell = grid[r][c];
       const x = offsetX + c * cellSize;
       const y = offsetY + r * cellSize;
@@ -536,12 +1431,11 @@ function renderMaze(ctx, width, height, { difficulty, variant, seed }) {
         ctx.moveTo(x, y);
         ctx.lineTo(x, y + cellSize);
       }
-      // Always draw right/bottom outer boundary walls (except exit)
-      if (c === cfg.cols - 1 && cell.right) {
+      if (c === cols - 1 && cell.right) {
         ctx.moveTo(x + cellSize, y);
         ctx.lineTo(x + cellSize, y + cellSize);
       }
-      if (r === cfg.rows - 1 && cell.bottom) {
+      if (r === rows - 1 && cell.bottom) {
         ctx.moveTo(x, y + cellSize);
         ctx.lineTo(x + cellSize, y + cellSize);
       }
@@ -549,21 +1443,423 @@ function renderMaze(ctx, width, height, { difficulty, variant, seed }) {
   }
   ctx.stroke();
   ctx.restore();
+}
+
+function renderClassicOrLongMaze(ctx, width, height, { style, difficulty, theme, seed }) {
+  const isLong = style === 'long';
+  const cfg = isLong
+    ? MAZE_LONG_CONFIGS[difficulty] || MAZE_LONG_CONFIGS.medium
+    : MAZE_DIFFICULTY_SIZES[difficulty] || MAZE_DIFFICULTY_SIZES.medium;
+
+  const compact = height < 420;
+  const headerY = compact ? 8 : 12;
+  const headerH = compact ? 36 : 42;
+  drawHeaderBanner(ctx, theme.title, headerY, headerH, compact ? 17 : 18);
+
+  // Level badge just below header on right
+  ctx.save();
+  ctx.font = `700 13px ${FONT_BODY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const levelText = isLong ? `LONG · ${cfg.label}` : `LEVEL: ${cfg.label}`;
+  ctx.fillText(levelText, width - 20, headerY + headerH + (compact ? 16 : 22));
+  ctx.restore();
+
+  const graph = generateMazeGraph({ style, difficulty, seed, maxHeightPx: height });
+  const { grid, rows, cols } = graph;
+
+  const topZoneH = headerY + headerH + (compact ? 46 : 56);
+  const botZoneH = compact ? 52 : 62;
+  const availW = width - 36;
+  const availH = Math.max(80, height - topZoneH - botZoneH);
+  const cellSize = Math.max(8, Math.floor(Math.min(availW / cols, availH / rows)));
+  const mazeW = cellSize * cols;
+  const mazeH = cellSize * rows;
+  const offsetX = Math.floor((width - mazeW) / 2);
+  const offsetY = Math.floor(topZoneH + (availH - mazeH) / 2);
+
+  // START icon + arrow aligned directly over entrance cell (0, 0)
+  const iconR = compact ? 14 : 17;
+  const startCenterX = offsetX + cellSize * 0.5;
+  const startIconX = Math.max(40, startCenterX);
+  const startIconY = offsetY - (compact ? 30 : 36);
+  drawMiniMazeIcon(ctx, theme.startIcon, startIconX, startIconY, iconR);
+  ctx.save();
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('START', startIconX + iconR + 7, startIconY);
+  ctx.restore();
+  drawDownArrow(ctx, startCenterX, offsetY - (compact ? 15 : 17), offsetY - 3);
+
+  // Draw crisp maze walls
+  drawSquareMazeWalls(ctx, grid, rows, cols, offsetX, offsetY, cellSize, cfg.wallWidth);
 
   // Exit arrow + GOAL icon aligned cleanly below bottom-right cell
-  const endCenterX = offsetX + (cfg.cols - 0.5) * cellSize;
+  const endCenterX = offsetX + (cols - 0.5) * cellSize;
   const goalIconX = Math.min(width - 42, endCenterX);
-  drawDownArrow(ctx, endCenterX, offsetY + mazeH + 3, offsetY + mazeH + 17);
-  drawMiniMazeIcon(ctx, theme.goalIcon, goalIconX, offsetY + mazeH + 38, 17);
+  const goalIconY = offsetY + mazeH + (compact ? 31 : 38);
+  drawDownArrow(ctx, endCenterX, offsetY + mazeH + 3, offsetY + mazeH + (compact ? 15 : 17));
+  drawMiniMazeIcon(ctx, theme.goalIcon, goalIconX, goalIconY, iconR);
   ctx.save();
   ctx.font = `800 13px ${FONT_DISPLAY}`;
   ctx.fillStyle = '#000000';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.fillText('GOAL!', goalIconX - 24, offsetY + mazeH + 38);
+  ctx.fillText('GOAL!', goalIconX - iconR - 7, goalIconY);
   ctx.restore();
 
   return theme.title;
+}
+
+function renderTreasureMaze(ctx, width, height, { difficulty, theme, seed }) {
+  const cfg = MAZE_TREASURE_CONFIGS[difficulty] || MAZE_TREASURE_CONFIGS.medium;
+  const compact = height < 440;
+  const headerY = compact ? 8 : 12;
+  const headerH = compact ? 36 : 42;
+  drawHeaderBanner(ctx, theme.title, headerY, headerH, compact ? 17 : 18);
+
+  const graph = generateMazeGraph({ style: 'treasure', difficulty, seed, maxHeightPx: height });
+  const { grid, rows, cols, treasures } = graph;
+
+  // Crisp "COLLECT: ☆ ◇ ☆ ◇" tracker strip directly below the banner
+  const stripY = headerY + headerH + (compact ? 5 : 8);
+  const stripH = compact ? 26 : 30;
+  const stripX = 18;
+  const stripW = width - 36;
+  const stripMidY = stripY + stripH / 2;
+
+  ctx.save();
+  traceRoundRect(ctx, stripX, stripY, stripW, stripH, 10);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('COLLECT:', stripX + 11, stripMidY + 0.5);
+
+  const tokenSpacing = treasures.length >= 5 ? 25 : 28;
+  const tokenStartX = stripX + 94;
+  const tokenR = compact ? 7.5 : 8.8;
+  treasures.forEach((item, idx) => {
+    drawCollectibleToken(ctx, item.kind, tokenStartX + idx * tokenSpacing, stripMidY, tokenR, 2.2);
+  });
+
+  ctx.font = `700 12px ${FONT_BODY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`LVL: ${cfg.shortLabel}`, stripX + stripW - 10, stripMidY + 0.5);
+  ctx.restore();
+
+  // Compute generous square maze area
+  const topZoneH = stripY + stripH + (compact ? 40 : 50);
+  const botZoneH = compact ? 50 : 60;
+  const availW = width - 36;
+  const availH = Math.max(80, height - topZoneH - botZoneH);
+  const cellSize = Math.max(8, Math.floor(Math.min(availW / cols, availH / rows)));
+  const mazeW = cellSize * cols;
+  const mazeH = cellSize * rows;
+  const offsetX = Math.floor((width - mazeW) / 2);
+  const offsetY = Math.floor(topZoneH + (availH - mazeH) / 2);
+
+  // START icon + arrow aligned over entrance (0, 0)
+  const iconR = compact ? 13 : 16;
+  const startCenterX = offsetX + cellSize * 0.5;
+  const startIconX = Math.max(40, startCenterX);
+  const startIconY = offsetY - (compact ? 27 : 33);
+  drawMiniMazeIcon(ctx, theme.startIcon, startIconX, startIconY, iconR);
+  ctx.save();
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('START', startIconX + iconR + 7, startIconY);
+  ctx.restore();
+  drawDownArrow(ctx, startCenterX, offsetY - (compact ? 14 : 16), offsetY - 3);
+
+  // Draw crisp maze walls
+  drawSquareMazeWalls(ctx, grid, rows, cols, offsetX, offsetY, cellSize, cfg.wallWidth);
+
+  // Draw collectible stars & gems centered inside their dead-end alcoves
+  const cellTokenR = Math.max(4.8, Math.min(13, (cellSize - cfg.wallWidth) * 0.34));
+  const cellTokenLW = Math.max(1.7, Math.min(2.6, cellTokenR * 0.25));
+  for (const item of treasures) {
+    const tx = offsetX + (item.c + 0.5) * cellSize;
+    const ty = offsetY + (item.r + 0.5) * cellSize;
+    drawCollectibleToken(ctx, item.kind, tx, ty, cellTokenR, cellTokenLW);
+  }
+
+  // Exit arrow + GOAL icon aligned cleanly below bottom-right cell
+  const endCenterX = offsetX + (cols - 0.5) * cellSize;
+  const goalIconX = Math.min(width - 42, endCenterX);
+  const goalIconY = offsetY + mazeH + (compact ? 30 : 37);
+  drawDownArrow(ctx, endCenterX, offsetY + mazeH + 3, offsetY + mazeH + (compact ? 14 : 16));
+  drawMiniMazeIcon(ctx, theme.goalIcon, goalIconX, goalIconY, iconR);
+  ctx.save();
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GOAL!', goalIconX - iconR - 7, goalIconY);
+  ctx.restore();
+
+  return theme.title;
+}
+
+function renderCircleMaze(ctx, width, height, { difficulty, theme, seed }) {
+  const cfg = MAZE_CIRCLE_CONFIGS[difficulty] || MAZE_CIRCLE_CONFIGS.medium;
+  const compact = height < 420;
+  const headerY = compact ? 8 : 12;
+  const headerH = compact ? 36 : 42;
+  drawHeaderBanner(ctx, theme.title, headerY, headerH, compact ? 17 : 18);
+
+  const graph = generateMazeGraph({ style: 'circle', difficulty, seed, maxHeightPx: height });
+  const { numRings, centerFactor, sectors, rings, baseAngle, entranceSector } = graph;
+
+  // Level badge just below header on right
+  ctx.save();
+  ctx.font = `700 13px ${FONT_BODY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`LEVEL: ${cfg.label}`, width - 20, headerY + headerH + (compact ? 14 : 19));
+  ctx.restore();
+
+  // Circle geometry guaranteed positive and nicely proportioned
+  const topZoneH = headerY + headerH + (compact ? 48 : 70);
+  const botZoneH = compact ? 28 : 42;
+  const availH = Math.max(120, height - topZoneH - botZoneH);
+  const outerR = Math.max(54, Math.min(170, Math.floor((width - 36) / 2), Math.floor(availH / 2)));
+  const cx = Math.floor(width / 2);
+  const cy = Math.floor(topZoneH + availH / 2);
+
+  const dr = outerR / (centerFactor + numRings);
+  const rCenter = centerFactor * dr;
+
+  // START label + mini icon + down arrow pointing straight into 12 o'clock entrance
+  const topEdgeY = cy - outerR;
+  const iconR = compact ? 13 : 16;
+  const iconY = Math.max(headerY + headerH + iconR + 3, topEdgeY - (compact ? 26 : 36));
+  drawMiniMazeIcon(ctx, theme.startIcon, cx, iconY, iconR);
+  ctx.save();
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('START', cx - iconR - 7, iconY);
+  ctx.restore();
+  drawDownArrow(ctx, cx, iconY + iconR + 2, topEdgeY - 2);
+
+  // Draw crisp concentric arcs and radial spokes
+  ctx.save();
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = cfg.wallWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (let r = 1; r <= numRings; r++) {
+    const n = sectors[r];
+    const step = (Math.PI * 2) / n;
+    const rIn = rCenter + (r - 1) * dr;
+    const rOut = rCenter + r * dr;
+
+    for (let s = 0; s < n; s++) {
+      const cell = rings[r][s];
+      const theta0 = baseAngle + s * step;
+      const theta1 = baseAngle + (s + 1) * step;
+
+      if (cell.inwardWall) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, rIn, theta0, theta1);
+        ctx.stroke();
+      }
+
+      if (cell.cwWall) {
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(theta1) * rIn, cy + Math.sin(theta1) * rIn);
+        ctx.lineTo(cx + Math.cos(theta1) * rOut, cy + Math.sin(theta1) * rOut);
+        ctx.stroke();
+      }
+
+      // Outer perimeter circle with entrance sector cleanly open at 12 o'clock
+      if (r === numRings && s !== entranceSector) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, rOut, theta0, theta1);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+
+  // Cute GOAL icon right in the open circular center room!
+  const goalR = Math.max(10, Math.min(22, rCenter * 0.56));
+  drawMiniMazeIcon(ctx, theme.goalIcon, cx, cy, goalR);
+
+  // Crisp bottom caption
+  const footerY = Math.min(height - 14, cy + outerR + (compact ? 16 : 24));
+  ctx.save();
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GOAL: REACH THE CENTER!', cx, footerY);
+  drawSparkle(ctx, cx - 104, footerY, 5, 2.2);
+  drawSparkle(ctx, cx + 104, footerY, 5, 2.2);
+  ctx.restore();
+
+  return theme.title;
+}
+
+function renderHexMaze(ctx, width, height, { difficulty, theme, seed }) {
+  const cfg = MAZE_HEX_CONFIGS[difficulty] || MAZE_HEX_CONFIGS.medium;
+  const compact = height < 420;
+  const headerY = compact ? 8 : 12;
+  const headerH = compact ? 36 : 42;
+  drawHeaderBanner(ctx, theme.title, headerY, headerH, compact ? 17 : 18);
+
+  // Level badge just below header on right
+  ctx.save();
+  ctx.font = `700 13px ${FONT_BODY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`LEVEL: ${cfg.label}`, width - 20, headerY + headerH + (compact ? 16 : 22));
+  ctx.restore();
+
+  const graph = generateMazeGraph({ style: 'hex', difficulty, seed, maxHeightPx: height });
+  const { cols, rows, grid } = graph;
+
+  const topZoneH = headerY + headerH + (compact ? 46 : 56);
+  const botZoneH = compact ? 52 : 62;
+  const availW = width - 36;
+  const availH = Math.max(80, height - topZoneH - botZoneH);
+
+  const sqrt3 = Math.sqrt(3);
+  const totalWRatio = (cols + 0.5) * sqrt3;
+  const totalHRatio = 1.5 * rows + 0.5;
+  const hexR = Math.max(6, Math.min(availW / totalWRatio, availH / totalHRatio));
+  const hexW = sqrt3 * hexR;
+  const totalW = totalWRatio * hexR;
+  const totalH = totalHRatio * hexR;
+
+  const gridLeft = (width - totalW) / 2;
+  const gridTop = topZoneH + (availH - totalH) / 2;
+  const originX = gridLeft + hexW / 2;
+  const originY = gridTop + hexR;
+
+  function hexCenter(r, c) {
+    return {
+      x: originX + c * hexW + (r % 2 === 1 ? hexW / 2 : 0),
+      y: originY + r * 1.5 * hexR,
+    };
+  }
+
+  function hexVertices(cx, cy) {
+    const verts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 3;
+      verts.push({ x: cx + Math.cos(a) * hexR, y: cy + Math.sin(a) * hexR });
+    }
+    return verts;
+  }
+
+  // START icon + arrow pointing directly into open NW edge (Edge 5) of hex (0, 0)
+  const startHex = hexCenter(0, 0);
+  const startEntryX = startHex.x - hexW * 0.25;
+  const startEntryY = startHex.y - hexR * 0.75;
+  const iconR = compact ? 14 : 17;
+  const startIconX = Math.max(40, startEntryX + 6);
+  const startIconY = gridTop - (compact ? 28 : 34);
+  drawMiniMazeIcon(ctx, theme.startIcon, startIconX, startIconY, iconR);
+  ctx.save();
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('START', startIconX + iconR + 7, startIconY);
+  ctx.restore();
+  drawDownArrow(ctx, startEntryX, gridTop - (compact ? 14 : 16), startEntryY - 2);
+
+  // Draw crisp rounded honeycomb wall segments (each shared wall drawn exactly once)
+  ctx.save();
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = cfg.wallWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+
+  for (let r = 0; r < rows; r++) {
+    const dirs = getHexDirs(r);
+    for (let c = 0; c < cols; c++) {
+      const cell = grid[r][c];
+      const { x, y } = hexCenter(r, c);
+      const verts = hexVertices(x, y);
+
+      for (let e = 0; e < 6; e++) {
+        if (!cell.walls[e]) continue;
+        const d = dirs[e];
+        const nr = r + d.dr;
+        const nc = c + d.dc;
+        const inBounds = nr >= 0 && nr < rows && nc >= 0 && nc < cols;
+        // Draw interior walls once (edges 0, 1, 2) and all outer boundary walls
+        if (inBounds && e >= 3) continue;
+
+        const vA = verts[e];
+        const vB = verts[(e + 1) % 6];
+        ctx.moveTo(vA.x, vA.y);
+        ctx.lineTo(vB.x, vB.y);
+      }
+    }
+  }
+  ctx.stroke();
+  ctx.restore();
+
+  // Exit arrow + GOAL icon directly below open SE edge (Edge 2) of hex (rows-1, cols-1)
+  const endHex = hexCenter(rows - 1, cols - 1);
+  const endExitX = endHex.x + hexW * 0.25;
+  const endExitY = endHex.y + hexR * 0.75;
+  const gridBottom = gridTop + totalH;
+  const goalIconX = Math.min(width - 42, endExitX - 4);
+  const goalIconY = gridBottom + (compact ? 30 : 37);
+  drawDownArrow(ctx, endExitX, endExitY + 2, gridBottom + (compact ? 14 : 16));
+  drawMiniMazeIcon(ctx, theme.goalIcon, goalIconX, goalIconY, iconR);
+  ctx.save();
+  ctx.font = `800 13px ${FONT_DISPLAY}`;
+  ctx.fillStyle = '#000000';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('GOAL!', goalIconX - iconR - 7, goalIconY);
+  ctx.restore();
+
+  return theme.title;
+}
+
+function renderMaze(ctx, width, height, { difficulty, variant, seed, mazeStyle = 'classic' }) {
+  const style = normalizeMazeStyle(mazeStyle);
+  const normDiff = normalizeDifficulty(difficulty);
+  const theme = MAZE_THEMES[((variant % MAZE_THEMES.length) + MAZE_THEMES.length) % MAZE_THEMES.length];
+
+  switch (style) {
+    case 'circle':
+      return renderCircleMaze(ctx, width, height, { difficulty: normDiff, theme, seed });
+    case 'hex':
+      return renderHexMaze(ctx, width, height, { difficulty: normDiff, theme, seed });
+    case 'long':
+      return renderClassicOrLongMaze(ctx, width, height, { style: 'long', difficulty: normDiff, theme, seed });
+    case 'treasure':
+      return renderTreasureMaze(ctx, width, height, { difficulty: normDiff, theme, seed });
+    case 'classic':
+    default:
+      return renderClassicOrLongMaze(ctx, width, height, { style: 'classic', difficulty: normDiff, theme, seed });
+  }
 }
 
 // ============================================================================
@@ -2072,8 +3368,9 @@ const DEFAULT_HEIGHTS = {
  * @param {'easy'|'medium'|'hard'} [options.difficulty='medium']
  * @param {number} [options.variant=0]
  * @param {number|string} [options.seed=Date.now()]
+ * @param {'classic'|'circle'|'hex'|'long'|'treasure'} [options.mazeStyle='classic']
  * @param {number} [options.maxHeightPx]
- * @returns {{ width: number, height: number, type: string, difficulty: string, variant: number, seed: number|string, title: string }}
+ * @returns {{ width: number, height: number, type: string, difficulty: string, variant: number, seed: number|string, mazeStyle: string, title: string }}
  */
 export function renderActivityToCanvas(
   canvas,
@@ -2082,6 +3379,7 @@ export function renderActivityToCanvas(
     difficulty = 'medium',
     variant = 0,
     seed = Date.now(),
+    mazeStyle = 'classic',
     maxHeightPx,
   } = {}
 ) {
@@ -2090,7 +3388,11 @@ export function renderActivityToCanvas(
   }
 
   const normalizedType = DEFAULT_HEIGHTS[type] ? type : 'maze';
-  const baseH = DEFAULT_HEIGHTS[normalizedType];
+  const normalizedMazeStyle = normalizeMazeStyle(mazeStyle);
+  const baseH =
+    normalizedType === 'maze'
+      ? resolveMazeBaseHeight(normalizedMazeStyle, difficulty)
+      : DEFAULT_HEIGHTS[normalizedType];
   const clampedH =
     typeof maxHeightPx === 'number' && Number.isFinite(maxHeightPx) && maxHeightPx >= 320
       ? Math.min(baseH, Math.round(maxHeightPx))
@@ -2115,7 +3417,12 @@ export function renderActivityToCanvas(
 
   switch (normalizedType) {
     case 'maze':
-      title = renderMaze(ctx, CANVAS_WIDTH, clampedH, { difficulty, variant: safeVariant, seed });
+      title = renderMaze(ctx, CANVAS_WIDTH, clampedH, {
+        difficulty,
+        variant: safeVariant,
+        seed,
+        mazeStyle: normalizedMazeStyle,
+      });
       break;
     case 'tictactoe':
       title = renderTicTacToe(ctx, CANVAS_WIDTH, clampedH, { variant: safeVariant });
@@ -2130,7 +3437,12 @@ export function renderActivityToCanvas(
       title = renderSymmetry(ctx, CANVAS_WIDTH, clampedH, { variant: safeVariant });
       break;
     default:
-      title = renderMaze(ctx, CANVAS_WIDTH, clampedH, { difficulty, variant: safeVariant, seed });
+      title = renderMaze(ctx, CANVAS_WIDTH, clampedH, {
+        difficulty,
+        variant: safeVariant,
+        seed,
+        mazeStyle: normalizedMazeStyle,
+      });
       break;
   }
 
@@ -2141,6 +3453,7 @@ export function renderActivityToCanvas(
     difficulty,
     variant: safeVariant,
     seed,
+    mazeStyle: normalizedMazeStyle,
     title,
   };
 }

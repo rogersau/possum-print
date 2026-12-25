@@ -11,11 +11,11 @@
  *       opens picker sheet with ONLY the active activity's choices) +
  *       raised mint Shuffle hero (`.btn.btn--hero.btn--shuffle`, dice icon + label).
  *     Right slot: shared `ctx.printBtn` (calm flat green).
- * - Freezes `{ type, difficulty, variant, seed }` across preview, Back, and Print,
+ * - Freezes `{ type, mazeStyle, difficulty, variant, seed }` across preview, Back, and Print,
  *   and respects `maxLengthMm`.
  */
 
-import { ACTIVITY_TYPES, renderActivityToCanvas } from '../content/activities.js';
+import { ACTIVITY_TYPES, MAZE_STYLES, renderActivityToCanvas } from '../content/activities.js';
 import { T02_WIDTH_PX, mmToPx } from '../imaging/raster.js';
 import { playPop } from '../sound.js';
 import { icon } from '../ui/icons.js';
@@ -23,9 +23,9 @@ import { icon } from '../ui/icons.js';
 const FONT_DISPLAY = '"Fredoka", "Nunito", system-ui, sans-serif';
 
 const MAZE_DIFFICULTIES = Object.freeze([
-  { id: 'easy', shortLabel: 'Easy', label: 'Easy (7×7)', ariaLabel: 'Easy 7 by 7 maze' },
-  { id: 'medium', shortLabel: 'Medium', label: 'Medium (11×11)', ariaLabel: 'Medium 11 by 11 maze' },
-  { id: 'hard', shortLabel: 'Hard', label: 'Hard (15×15)', ariaLabel: 'Hard 15 by 15 maze' },
+  { id: 'easy', shortLabel: 'Easy', label: 'Easy', ariaLabel: 'Easy difficulty' },
+  { id: 'medium', shortLabel: 'Med', label: 'Medium', ariaLabel: 'Medium difficulty' },
+  { id: 'hard', shortLabel: 'Hard', label: 'Hard', ariaLabel: 'Hard difficulty' },
 ]);
 
 const TICTACTOE_OPTIONS = Object.freeze([
@@ -279,6 +279,7 @@ export function createActivitiesMode(ctx) {
   // Only changes on explicit user taps.
   let activeTab = 'maze'; // 'maze' | 'tictactoe' | 'finish-it' | 'dots'
   let activityType = 'maze'; // 'maze' | 'tictactoe' | 'finish-it' | 'dots' | 'symmetry'
+  let mazeStyle = 'classic'; // 'classic' | 'circle' | 'hex' | 'long' | 'treasure'
   let difficulty = 'medium'; // 'easy' | 'medium' | 'hard'
   let tictactoeMode = '2grid'; // '1grid' | '2grid' | 'champ'
   let dotsSubMode = 'dots'; // 'dots' | 'symmetry'
@@ -333,6 +334,7 @@ export function createActivitiesMode(ctx) {
       difficulty,
       variant: getCurrentVariant(),
       seed,
+      mazeStyle,
       maxHeightPx,
     });
   }
@@ -352,10 +354,11 @@ export function createActivitiesMode(ctx) {
 
   function getOptionSummary() {
     if (activeTab === 'maze') {
+      const style = MAZE_STYLES.find((s) => s.id === mazeStyle) || MAZE_STYLES[0];
       const diff = MAZE_DIFFICULTIES.find((d) => d.id === difficulty) || MAZE_DIFFICULTIES[1];
       return {
-        label: diff.shortLabel,
-        ariaLabel: `Maze size: ${diff.label}. Tap to change.`,
+        label: style.shortLabel,
+        ariaLabel: `Maze style: ${style.label}, ${diff.label}. Tap to change.`,
       };
     }
 
@@ -405,7 +408,7 @@ export function createActivitiesMode(ctx) {
 
     if (activityType === 'maze') {
       seed = generateSeed(seed);
-      const count = getActivityMeta('maze').variants?.length || 4;
+      const count = getActivityMeta('maze').variants?.length || 10;
       variantByType.maze = (variantByType.maze + 1) % count;
     } else if (activityType === 'tictactoe') {
       const cycle = ['1grid', '2grid', 'champ'];
@@ -454,7 +457,7 @@ export function createActivitiesMode(ctx) {
     optionsSheetOpen = true;
 
     let sheetTitle = 'Activity Options';
-    if (activeTab === 'maze') sheetTitle = 'Maze Size';
+    if (activeTab === 'maze') sheetTitle = 'Maze Options';
     else if (activeTab === 'tictactoe') sheetTitle = 'Tic-Tac-Toe';
     else if (activeTab === 'finish-it') sheetTitle = 'Finish the Drawing';
     else if (activeTab === 'dots') sheetTitle = 'Dots & Mirror';
@@ -465,33 +468,78 @@ export function createActivitiesMode(ctx) {
         bodyEl.innerHTML = '';
 
         if (activeTab === 'maze') {
-          const group = document.createElement('div');
-          group.className = 'picker-section';
+          const styleChipMap = new Map();
+          const diffChipMap = new Map();
 
-          const wrap = document.createElement('div');
-          wrap.className = 'picker-row';
-          wrap.setAttribute('role', 'group');
-          wrap.setAttribute('aria-label', 'Maze difficulty');
+          const styleGroup = document.createElement('div');
+          styleGroup.className = 'picker-section';
 
-          for (const diff of MAZE_DIFFICULTIES) {
-            wrap.appendChild(
-              createPickerChip({
-                label: diff.label,
-                ariaLabel: diff.ariaLabel,
-                pressed: difficulty === diff.id,
-                onClick: () => {
-                  playPop();
-                  difficulty = diff.id;
-                  syncTrayControls();
-                  renderStage();
-                  close();
-                },
-              })
-            );
+          const styleHeading = document.createElement('div');
+          styleHeading.className = 'picker-section__label';
+          styleHeading.textContent = 'Maze Style';
+          styleGroup.appendChild(styleHeading);
+
+          const styleWrap = document.createElement('div');
+          styleWrap.className = 'picker-row';
+          styleWrap.setAttribute('role', 'group');
+          styleWrap.setAttribute('aria-label', 'Maze style');
+
+          for (const style of MAZE_STYLES) {
+            const chip = createPickerChip({
+              label: style.label,
+              ariaLabel: `${style.label} maze style`,
+              pressed: mazeStyle === style.id,
+              onClick: () => {
+                playPop();
+                mazeStyle = style.id;
+                for (const [id, el] of styleChipMap.entries()) {
+                  el.setAttribute('aria-pressed', String(id === mazeStyle));
+                }
+                syncTrayControls();
+                renderStage();
+              },
+            });
+            styleChipMap.set(style.id, chip);
+            styleWrap.appendChild(chip);
           }
 
-          group.appendChild(wrap);
-          bodyEl.appendChild(group);
+          styleGroup.appendChild(styleWrap);
+          bodyEl.appendChild(styleGroup);
+
+          const diffGroup = document.createElement('div');
+          diffGroup.className = 'picker-section';
+
+          const diffHeading = document.createElement('div');
+          diffHeading.className = 'picker-section__label';
+          diffHeading.textContent = 'Difficulty';
+          diffGroup.appendChild(diffHeading);
+
+          const diffWrap = document.createElement('div');
+          diffWrap.className = 'picker-row';
+          diffWrap.setAttribute('role', 'group');
+          diffWrap.setAttribute('aria-label', 'Maze difficulty');
+
+          for (const diff of MAZE_DIFFICULTIES) {
+            const chip = createPickerChip({
+              label: diff.label,
+              ariaLabel: diff.ariaLabel,
+              pressed: difficulty === diff.id,
+              onClick: () => {
+                playPop();
+                difficulty = diff.id;
+                for (const [id, el] of diffChipMap.entries()) {
+                  el.setAttribute('aria-pressed', String(id === difficulty));
+                }
+                syncTrayControls();
+                renderStage();
+              },
+            });
+            diffChipMap.set(diff.id, chip);
+            diffWrap.appendChild(chip);
+          }
+
+          diffGroup.appendChild(diffWrap);
+          bodyEl.appendChild(diffGroup);
           return;
         }
 

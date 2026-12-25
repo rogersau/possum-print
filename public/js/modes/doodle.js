@@ -5,12 +5,14 @@
  * - Always 384px wide backing canvas; Short (400 / 5 cm default), Medium (600 / 7.5 cm), Long (800 / 10 cm)
  * - Default first-visit state: Short (5 cm) + Chunky (14px) brush
  * - Smooth continuous pointer strokes with quadratic midpoint interpolation & pointer capture
- * - 7-button, 2-row integrated tray (128px):
+ * - 8-button, 2-row integrated tray (128px):
  *   - Row 1 (5 equal cells): Thin (6px), Chunky (14px, default), Giant (26px), Eraser (26px), Undo (quiet)
- *   - Row 2 (action row): Left [More (ellipsis, or active stamp icon when stamping), Hold-to-Clear (1.5s ring)] + Right [shared PRINT hero]
+ *   - Row 2 (action row): Left [More (ellipsis, or active stamp icon when stamping), Mirror (Off / Side-by-Side / 4-Way), Hold-to-Clear (1.5s ring)] + Right [shared PRINT hero]
+ * - Live Drawing Mirror: Off, Side-by-Side (x = 192), 4-Way Kaleidoscope (x = 192 & y = draftHeight / 2)
+ *   with non-printable dashed guide lines strictly in overlayEl & Zoomed Strip Editor
  * - More Drawing Tools bottom sheet (via ctx.openPickerSheet):
- *   - Redo, Add Sticker (interactive Place/Cancel overlay), Stamp Brush (Stars / Dots),
- *     Zoom Editor (full-height Fit/Width + Hand pan), Paper Length silhouettes (5 / 7.5 / 10 cm)
+ *   - Drawing Mirror (Off / Side-by-Side / 4-Way), Redo, Add Sticker (interactive Place/Cancel overlay),
+ *     Stamp Brush (Stars / Dots), Zoom Editor (full-height Fit/Width + Hand pan), Paper Length silhouettes (5 / 7.5 / 10 cm)
  * - Non-printable empty state hint & placement preview strictly inside overlayEl
  * - 30-step undo/redo history & offscreen draft preserved across mode switches
  */
@@ -37,6 +39,37 @@ const BRUSH_WIDTHS = Object.freeze({
   giant: 26,
   eraser: 26,
 });
+
+const MIRROR_MODES = Object.freeze([
+  {
+    id: 'off',
+    label: 'Off',
+    iconName: 'mirror',
+    pickerIcon: 'draw',
+    ariaLabel: 'Drawing mirror: Off. Tap for side-by-side mirror.',
+    toast: 'Mirror Off',
+  },
+  {
+    id: 'vertical',
+    label: 'Side-by-Side',
+    iconName: 'mirror',
+    pickerIcon: 'mirror',
+    ariaLabel: 'Drawing mirror: Side-by-Side. Tap for 4-way mirror.',
+    toast: 'Mirror On! Draw one side',
+  },
+  {
+    id: 'quad',
+    label: '4-Way',
+    iconName: 'mirror-4',
+    pickerIcon: 'mirror-4',
+    ariaLabel: 'Drawing mirror: 4-Way Kaleidoscope. Tap to turn off.',
+    toast: '4-Way Mirror! Try a snowflake',
+  },
+]);
+
+function getMirrorMeta(mode) {
+  return MIRROR_MODES.find((item) => item.id === mode) || MIRROR_MODES[0];
+}
 
 function clamp(val, min, max) {
   return val < min ? min : val > max ? max : val;
@@ -77,9 +110,12 @@ function clientToCanvasPoint(canvas, clientX, clientY) {
   };
 }
 
-function drawFivePointStar(c2d, cx, cy, outerR, innerR, rotRad, filled) {
+function drawFivePointStar(c2d, cx, cy, outerR, innerR, rotRad, filled, flipX = false, flipY = false) {
   c2d.save();
   c2d.translate(cx, cy);
+  if (flipX || flipY) {
+    c2d.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+  }
   c2d.rotate(rotRad);
   c2d.beginPath();
   for (let i = 0; i < 10; i++) {
@@ -127,14 +163,14 @@ function stampDotsIcon(size = 26) {
   );
 }
 
-function drawStampMark(c2d, kind, x, y, index) {
+function drawStampMark(c2d, kind, x, y, index, flipX = false, flipY = false) {
   if (kind === 'dots') {
     drawStampDot(c2d, x, y, index);
     return;
   }
   const jitter = ((index * 37) % 31 - 15) * (Math.PI / 180);
   const filled = index % 3 !== 1;
-  drawFivePointStar(c2d, x, y, 14.5, 6.5, jitter, filled);
+  drawFivePointStar(c2d, x, y, 14.5, 6.5, jitter, filled, flipX, flipY);
 }
 
 /**
@@ -171,6 +207,7 @@ export function createDoodleMode(ctx) {
   // Tool state — default to Chunky (14px) on first visit
   let activeTool = 'chunky'; // 'thin' | 'chunky' | 'giant' | 'stamp' | 'eraser'
   let stampKind = 'stars'; // 'stars' | 'dots'
+  let mirrorMode = 'off'; // 'off' | 'vertical' | 'quad'
 
   // History stacks (up to 30 edit snapshots)
   const undoStack = [];
@@ -195,6 +232,7 @@ export function createDoodleMode(ctx) {
   let zoomHandTool = false;
   let lastZoomScrollTop = 0;
   let zoomCanvasEl = null;
+  let zoomOverlayEl = null;
   let zoomStageEl = null;
   let zoomOpenerEl = null;
   let zoomCleanupFns = [];
@@ -322,29 +360,96 @@ export function createDoodleMode(ctx) {
   }
 
   // =========================================================================
-  // Smooth Drawing & Stamp Trail Engine (shared by main stage & zoom canvas)
+  // Smooth Drawing, Mirror Symmetry & Stamp Trail Engine (stage & zoom)
   // =========================================================================
 
-  function paintBrushSegment(fromMid, ctrl, toMid, width, color) {
+  function getMirroredPoints(pt, mode = mirrorMode) {
+    if (mode === 'vertical') {
+      return [pt, { x: T02_WIDTH_PX - pt.x, y: pt.y }];
+    }
+    if (mode === 'quad') {
+      return [
+        pt,
+        { x: T02_WIDTH_PX - pt.x, y: pt.y },
+        { x: pt.x, y: draftHeight - pt.y },
+        { x: T02_WIDTH_PX - pt.x, y: draftHeight - pt.y },
+      ];
+    }
+    return [pt];
+  }
+
+  function setMirrorMode(nextMode, { announce = true } = {}) {
+    const meta = getMirrorMeta(nextMode);
+    mirrorMode = meta.id;
+    syncTrayStates();
+    renderOverlay();
+    syncZoomMirrorGuide();
+    if (announce) {
+      playPop();
+      onToast?.(meta.toast);
+    }
+  }
+
+  function cycleMirrorMode() {
+    const idx = MIRROR_MODES.findIndex((item) => item.id === mirrorMode);
+    const next = MIRROR_MODES[(idx + 1) % MIRROR_MODES.length];
+    setMirrorMode(next.id, { announce: true });
+  }
+
+  function paintBrushSegment(fromMid, ctrl, toMid, width, color, mode = mirrorMode) {
+    const fromPts = getMirroredPoints(fromMid, mode);
+    const ctrlPts = getMirroredPoints(ctrl, mode);
+    const toPts = getMirroredPoints(toMid, mode);
     draftCtx.save();
     draftCtx.strokeStyle = color;
     draftCtx.lineWidth = width;
     draftCtx.lineCap = 'round';
     draftCtx.lineJoin = 'round';
-    draftCtx.beginPath();
-    draftCtx.moveTo(fromMid.x, fromMid.y);
-    draftCtx.quadraticCurveTo(ctrl.x, ctrl.y, toMid.x, toMid.y);
-    draftCtx.stroke();
+    for (let i = 0; i < fromPts.length; i++) {
+      draftCtx.beginPath();
+      draftCtx.moveTo(fromPts[i].x, fromPts[i].y);
+      draftCtx.quadraticCurveTo(ctrlPts[i].x, ctrlPts[i].y, toPts[i].x, toPts[i].y);
+      draftCtx.stroke();
+    }
     draftCtx.restore();
   }
 
-  function paintBrushDot(pt, width, color) {
+  function paintBrushLine(fromPt, toPt, width, color, mode = mirrorMode) {
+    const fromPts = getMirroredPoints(fromPt, mode);
+    const toPts = getMirroredPoints(toPt, mode);
+    draftCtx.save();
+    draftCtx.strokeStyle = color;
+    draftCtx.lineWidth = width;
+    draftCtx.lineCap = 'round';
+    draftCtx.lineJoin = 'round';
+    for (let i = 0; i < fromPts.length; i++) {
+      draftCtx.beginPath();
+      draftCtx.moveTo(fromPts[i].x, fromPts[i].y);
+      draftCtx.lineTo(toPts[i].x, toPts[i].y);
+      draftCtx.stroke();
+    }
+    draftCtx.restore();
+  }
+
+  function paintBrushDot(pt, width, color, mode = mirrorMode) {
+    const points = getMirroredPoints(pt, mode);
     draftCtx.save();
     draftCtx.fillStyle = color;
-    draftCtx.beginPath();
-    draftCtx.arc(pt.x, pt.y, width / 2, 0, Math.PI * 2);
-    draftCtx.fill();
+    for (const p of points) {
+      draftCtx.beginPath();
+      draftCtx.arc(p.x, p.y, width / 2, 0, Math.PI * 2);
+      draftCtx.fill();
+    }
     draftCtx.restore();
+  }
+
+  function stampAt(pt, kind = stampKind, index = 0, mode = mirrorMode) {
+    const points = getMirroredPoints(pt, mode);
+    for (let i = 0; i < points.length; i++) {
+      const flipX = i === 1 || i === 3;
+      const flipY = i === 2 || i === 3;
+      drawStampMark(draftCtx, kind, points[i].x, points[i].y, index, flipX, flipY);
+    }
   }
 
   function beginStroke(targetCanvas, e) {
@@ -369,6 +474,7 @@ export function createDoodleMode(ctx) {
       pointerId: e.pointerId,
       tool: activeTool,
       stampKind,
+      mirrorMode,
       beforeSnapshot,
       lastPt: pt,
       lastMid: pt,
@@ -378,13 +484,13 @@ export function createDoodleMode(ctx) {
     };
 
     if (activeTool === 'stamp') {
-      drawStampMark(draftCtx, stampKind, pt.x, pt.y, 0);
+      stampAt(pt, stampKind, 0, strokeState.mirrorMode);
       strokeState.stampIndex = 1;
       playStamp();
     } else {
       const color = activeTool === 'eraser' ? '#ffffff' : '#000000';
       const width = BRUSH_WIDTHS[activeTool] || BRUSH_WIDTHS.chunky;
-      paintBrushDot(pt, width, color);
+      paintBrushDot(pt, width, color, strokeState.mirrorMode);
     }
 
     // Immediately dismiss empty state on first non-eraser mark
@@ -420,7 +526,7 @@ export function createDoodleMode(ctx) {
           const t = need / segLen;
           const sx = strokeState.lastPt.x + dx * t;
           const sy = strokeState.lastPt.y + dy * t;
-          drawStampMark(draftCtx, strokeState.stampKind, sx, sy, strokeState.stampIndex++);
+          stampAt({ x: sx, y: sy }, strokeState.stampKind, strokeState.stampIndex++, strokeState.mirrorMode);
           strokeState.lastPt = { x: sx, y: sy };
           strokeState.stampDistAccum = 0;
           dx = pt.x - sx;
@@ -444,7 +550,7 @@ export function createDoodleMode(ctx) {
         x: (strokeState.lastPt.x + pt.x) / 2,
         y: (strokeState.lastPt.y + pt.y) / 2,
       };
-      paintBrushSegment(strokeState.lastMid, strokeState.lastPt, mid, width, color);
+      paintBrushSegment(strokeState.lastMid, strokeState.lastPt, mid, width, color, strokeState.mirrorMode);
       strokeState.lastPt = pt;
       strokeState.lastMid = mid;
     }
@@ -463,16 +569,7 @@ export function createDoodleMode(ctx) {
     if (active.tool !== 'stamp') {
       const color = active.tool === 'eraser' ? '#ffffff' : '#000000';
       const width = BRUSH_WIDTHS[active.tool] || BRUSH_WIDTHS.chunky;
-      draftCtx.save();
-      draftCtx.strokeStyle = color;
-      draftCtx.lineWidth = width;
-      draftCtx.lineCap = 'round';
-      draftCtx.lineJoin = 'round';
-      draftCtx.beginPath();
-      draftCtx.moveTo(active.lastMid.x, active.lastMid.y);
-      draftCtx.lineTo(active.lastPt.x, active.lastPt.y);
-      draftCtx.stroke();
-      draftCtx.restore();
+      paintBrushLine(active.lastMid, active.lastPt, width, color, active.mirrorMode);
     }
 
     try {
@@ -788,12 +885,89 @@ export function createDoodleMode(ctx) {
   // Overlay Rendering (NEVER touches exported canvas pixels!)
   // =========================================================================
 
+  function createMirrorGuideElement(mode, metrics = null) {
+    if (mode !== 'vertical' && mode !== 'quad') return null;
+
+    const guide = document.createElement('div');
+    guide.className = 'mirror-guide';
+    guide.dataset.mirrorGuide = mode;
+    guide.setAttribute('aria-hidden', 'true');
+    guide.style.position = 'absolute';
+    guide.style.pointerEvents = 'none';
+    guide.style.userSelect = 'none';
+    guide.style.overflow = 'hidden';
+
+    if (metrics && metrics.width > 0 && metrics.height > 0) {
+      guide.style.left = `${metrics.offsetX}px`;
+      guide.style.top = `${metrics.offsetY}px`;
+      guide.style.width = `${metrics.width}px`;
+      guide.style.height = `${metrics.height}px`;
+    } else {
+      guide.style.inset = '0';
+    }
+
+    const vLine = document.createElement('div');
+    vLine.style.position = 'absolute';
+    vLine.style.top = '0';
+    vLine.style.bottom = '0';
+    vLine.style.left = '50%';
+    vLine.style.width = '0';
+    vLine.style.borderLeft = '2px dashed rgba(255, 107, 74, 0.55)';
+    vLine.style.transform = 'translateX(-1px)';
+    vLine.style.pointerEvents = 'none';
+    guide.appendChild(vLine);
+
+    if (mode === 'quad') {
+      const hLine = document.createElement('div');
+      hLine.style.position = 'absolute';
+      hLine.style.left = '0';
+      hLine.style.right = '0';
+      hLine.style.top = '50%';
+      hLine.style.height = '0';
+      hLine.style.borderTop = '2px dashed rgba(255, 107, 74, 0.55)';
+      hLine.style.transform = 'translateY(-1px)';
+      hLine.style.pointerEvents = 'none';
+
+      const dot = document.createElement('div');
+      dot.style.position = 'absolute';
+      dot.style.left = '50%';
+      dot.style.top = '50%';
+      dot.style.width = '8px';
+      dot.style.height = '8px';
+      dot.style.borderRadius = '50%';
+      dot.style.background = 'rgba(255, 107, 74, 0.65)';
+      dot.style.transform = 'translate(-50%, -50%)';
+      dot.style.pointerEvents = 'none';
+
+      guide.append(hLine, dot);
+    }
+
+    return guide;
+  }
+
+  function syncZoomMirrorGuide() {
+    if (!zoomOpen || !zoomOverlayEl) return;
+    zoomOverlayEl.innerHTML = '';
+    const guide = createMirrorGuideElement(mirrorMode);
+    if (guide) {
+      zoomOverlayEl.appendChild(guide);
+    }
+  }
+
   function renderOverlay() {
     if (!mounted || !overlayEl) return;
     overlayEl.innerHTML = '';
     placementPreviewBox = null;
 
     const m = getPaperMetricsInOverlay();
+
+    // 0. Non-printable symmetry guide line (never drawn into draftCanvas!)
+    if (mirrorMode !== 'off' && !placement && !pendingCrop) {
+      const guide = createMirrorGuideElement(mirrorMode, m);
+      if (guide) {
+        overlayEl.appendChild(guide);
+      }
+    }
 
     // 1. Empty paper hint (removed on first mark or while placing sticker)
     if (blank && !placement && !pendingCrop) {
@@ -1088,12 +1262,46 @@ export function createDoodleMode(ctx) {
     openPickerSheet({
       title: 'More Drawing Tools',
       renderBody(bodyEl, close) {
+        // 0. Drawing Mirror (Off, Side-by-Side, 4-Way)
+        const mirrorGroup = document.createElement('div');
+        mirrorGroup.className = 'picker-group';
+
+        const mirrorLabel = document.createElement('div');
+        mirrorLabel.className = 'settings-group__label';
+        mirrorLabel.textContent = 'Drawing Mirror';
+
+        const mirrorRow = document.createElement('div');
+        mirrorRow.setAttribute('role', 'group');
+        mirrorRow.setAttribute('aria-label', 'Drawing mirror mode');
+        mirrorRow.style.display = 'grid';
+        mirrorRow.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+        mirrorRow.style.gap = '8px';
+
+        for (const opt of MIRROR_MODES) {
+          const isSelected = mirrorMode === opt.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn--tool picker-tile';
+          btn.dataset.action = `mirror-${opt.id}`;
+          btn.setAttribute('aria-pressed', String(isSelected));
+          btn.setAttribute('aria-label', `Drawing mirror: ${opt.label}`);
+          btn.innerHTML =
+            '<span class="btn__face" style="padding:6px 4px;gap:3px;">' +
+              icon(opt.pickerIcon, 24) +
+              `<span class="picker-tile__label">${opt.label}</span>` +
+            '</span>';
+          btn.addEventListener('click', () => {
+            setMirrorMode(opt.id, { announce: true });
+            close();
+          });
+          mirrorRow.appendChild(btn);
+        }
+
+        mirrorGroup.append(mirrorLabel, mirrorRow);
+
         // 1. Quick actions: Redo, Add Sticker, Zoom Editor
         const actionsGroup = document.createElement('div');
         actionsGroup.className = 'picker-group';
-        actionsGroup.style.display = 'flex';
-        actionsGroup.style.flexDirection = 'column';
-        actionsGroup.style.gap = '8px';
 
         const actionsGrid = document.createElement('div');
         actionsGrid.style.display = 'grid';
@@ -1144,11 +1352,6 @@ export function createDoodleMode(ctx) {
         // 2. Stamp Brush: Stars / Dots
         const stampGroup = document.createElement('div');
         stampGroup.className = 'picker-group';
-        stampGroup.style.display = 'flex';
-        stampGroup.style.flexDirection = 'column';
-        stampGroup.style.gap = '8px';
-        stampGroup.style.paddingTop = '10px';
-        stampGroup.style.borderTop = '1px solid var(--line)';
 
         const stampLabel = document.createElement('div');
         stampLabel.className = 'settings-group__label';
@@ -1197,11 +1400,6 @@ export function createDoodleMode(ctx) {
         // 3. Paper Length silhouettes (5 / 7.5 / 10 cm, respecting maxLengthMm)
         const lengthGroup = document.createElement('div');
         lengthGroup.className = 'picker-group';
-        lengthGroup.style.display = 'flex';
-        lengthGroup.style.flexDirection = 'column';
-        lengthGroup.style.gap = '8px';
-        lengthGroup.style.paddingTop = '10px';
-        lengthGroup.style.borderTop = '1px solid var(--line)';
 
         const lengthLabel = document.createElement('div');
         lengthLabel.className = 'settings-group__label';
@@ -1239,7 +1437,7 @@ export function createDoodleMode(ctx) {
         }
 
         lengthGroup.append(lengthLabel, lengthRow);
-        bodyEl.append(actionsGroup, stampGroup, lengthGroup);
+        bodyEl.append(mirrorGroup, actionsGroup, stampGroup, lengthGroup);
       },
     });
   }
@@ -1268,6 +1466,7 @@ export function createDoodleMode(ctx) {
     zoomOpen = false;
     teardownZoomListeners();
     zoomCanvasEl = null;
+    zoomOverlayEl = null;
     zoomStageEl = null;
     if (zoomDialogEl?.open) {
       zoomDialogEl.close();
@@ -1410,8 +1609,13 @@ export function createDoodleMode(ctx) {
     zCanvas.className = 'paper__canvas';
     zoomCanvasEl = zCanvas;
 
-    zPaper.appendChild(zCanvas);
+    const zOverlay = document.createElement('div');
+    zOverlay.className = 'paper__overlay';
+    zoomOverlayEl = zOverlay;
+
+    zPaper.append(zCanvas, zOverlay);
     stage.appendChild(zPaper);
+    syncZoomMirrorGuide();
 
     // Desktop drag-scroll fallback when Hand tool is active
     let panDrag = null;
@@ -1617,6 +1821,18 @@ export function createDoodleMode(ctx) {
       trayRefs.clearBtn.disabled = blank;
     }
 
+    if (trayRefs.mirrorBtn) {
+      const meta = getMirrorMeta(mirrorMode);
+      const isActive = mirrorMode !== 'off';
+      trayRefs.mirrorBtn.classList.toggle('btn--tool', isActive);
+      trayRefs.mirrorBtn.setAttribute('aria-pressed', String(isActive));
+      trayRefs.mirrorBtn.setAttribute('aria-label', meta.ariaLabel);
+      const face = trayRefs.mirrorBtn.querySelector('.btn__face');
+      if (face) {
+        face.innerHTML = icon(meta.iconName, 24);
+      }
+    }
+
     if (trayRefs.moreBtn) {
       const isStamp = activeTool === 'stamp';
       trayRefs.moreBtn.classList.toggle('btn--tool', isStamp);
@@ -1795,12 +2011,12 @@ export function createDoodleMode(ctx) {
     undoBtn.addEventListener('click', performUndo);
     row1.appendChild(undoBtn);
 
-    // --- Row 2: Action row (More + Hold-to-Clear on left, shared PRINT on right) ---
+    // --- Row 2: Action row (More + Mirror + Hold-to-Clear on left, shared PRINT on right) ---
     const row2 = document.createElement('div');
     row2.className = 'tray__row tray__row--action';
 
     const leftGroup = document.createElement('div');
-    leftGroup.className = 'tray__left';
+    leftGroup.className = 'tray__left tray__left--badges';
 
     const moreBtn = document.createElement('button');
     moreBtn.type = 'button';
@@ -1812,6 +2028,18 @@ export function createDoodleMode(ctx) {
     moreBtn.addEventListener('click', () => {
       playPop();
       openMoreSheet();
+    });
+
+    const mirrorMeta = getMirrorMeta(mirrorMode);
+    const mirrorBtn = document.createElement('button');
+    mirrorBtn.type = 'button';
+    mirrorBtn.className = mirrorMode === 'off' ? 'btn btn--icon' : 'btn btn--icon btn--tool';
+    mirrorBtn.dataset.action = 'toggle-mirror';
+    mirrorBtn.setAttribute('aria-pressed', String(mirrorMode !== 'off'));
+    mirrorBtn.setAttribute('aria-label', mirrorMeta.ariaLabel);
+    mirrorBtn.innerHTML = `<span class="btn__face">${icon(mirrorMeta.iconName, 24)}</span>`;
+    mirrorBtn.addEventListener('click', () => {
+      cycleMirrorMode();
     });
 
     const clearBtn = document.createElement('button');
@@ -1830,13 +2058,13 @@ export function createDoodleMode(ctx) {
       '</span>';
     wireClearHoldButton(clearBtn);
 
-    leftGroup.append(moreBtn, clearBtn);
+    leftGroup.append(moreBtn, mirrorBtn, clearBtn);
     row2.appendChild(leftGroup);
     if (printBtn) {
       row2.appendChild(printBtn);
     }
 
-    trayRefs = { toolBtns, undoBtn, moreBtn, clearBtn };
+    trayRefs = { toolBtns, undoBtn, moreBtn, mirrorBtn, clearBtn };
     trayEl.append(row1, row2);
     syncTrayStates();
   }
