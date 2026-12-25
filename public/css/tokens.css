@@ -1,0 +1,135 @@
+/* Shared craft desk. Load before component styles. All lengths are CSS pixels. */
+:root {
+  color-scheme: light;
+  --desk: #fff8ee;
+  --desk-dot: #efdfc9;
+  --desk-pattern: radial-gradient(circle, var(--desk-dot) 1px, transparent 1.25px) 0 0 / 20px 20px;
+  --surface: #fffdf7;
+  --inset: #f5e8d5;
+  --line: #dac5ab;
+  --ink: #302939;
+  --ink-muted: #675966;
+  --accent: #ff6b4a;
+  --focus: #1546a4;
+  --scrim: rgb(48 41 57 / 48%);
+  --disabled: #e8e0d6;
+  --disabled-ink: #655b62;
+
+  /* Ink on the face, darker rubber along the bottom edge. */
+  --draw: #ff977a;
+  --draw-edge: #c44e39;
+  --stickers: #ffda61;
+  --stickers-edge: #c18719;
+  --camera: #8cdafd;
+  --camera-edge: #3184b7;
+  --badges: #cbb0ff;
+  --badges-edge: #8761be;
+  --play: #8be2bd;
+  --play-edge: #30956e;
+  --connected: #83e29a;
+  --connected-edge: #288354;
+  --disconnected: #ffb192;
+  --connecting: #ffc475;
+  --warning: #ffe568;
+  --danger: #b52136;
+  --danger-soft: #ffe0df;
+  --ticket: #ffca36;
+  --ticket-edge: #985608;
+
+  --font-display: 'Fredoka', ui-rounded, 'Trebuchet MS', system-ui, sans-serif;
+  --font-body: 'Nunito', system-ui, sans-serif;
+  --font-note: 'Patrick Hand', 'Segoe Print', cursive, sans-serif;
+  --font-comic: 'Bangers', Impact, fantasy, sans-serif;
+  --font-pixel: 'Silkscreen', ui-monospace, monospace;
+  --type-tab: 600 0.875rem/1.15 var(--font-display);
+  --type-body: 600 1rem/1.4 var(--font-body);
+  --type-button: 600 1.125rem/1.1 var(--font-display);
+  --type-title: 600 1.5rem/1.15 var(--font-display);
+  --type-hero: 600 1.875rem/1.1 var(--font-display);
+  --type-note: 400 1.25rem/1.2 var(--font-note);
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --board-max: 520px;
+  --gutter: 12px;
+  --target: 56px;
+  --target-large: 64px;
+  --icon: 28px;
+  --icon-large: 36px;
+  --header-h: 128px;
+  --tray-h: 192px;
+  --action-h: 80px;
+  --nav-h: 96px;
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 26px;
+  --radius-sheet: 32px;
+  --radius-pill: 999px;
+  --stroke: 2px solid var(--ink);
+  --focus-ring: 3px solid var(--focus);
+
+  /* Apply shadow to the moving face. Set --btn-edge on it or an ancestor. */
+  --btn-edge: #c9ac89;
+  --shadow-pressed: 0 1px 0 var(--ink), inset 0 2px 3px rgb(48 41 57 / 14%);
+  --press-transform: translateY(3px) scale(0.98);
+  --shadow-board: 0 0 0 1px var(--line), 0 12px 40px rgb(90 56 27 / 15%);
+  --shadow-sheet: 0 -6px 24px rgb(48 41 57 / 16%);
+  --paper: #fff;
+  --paper-ink: #000;
+  --paper-width: 384px;
+  --paper-tear: 5px;
+  --paper-tooth: 10px;
+  --paper-mask: conic-gradient(from -45deg at 50% 100%, #000 90deg, transparent 0)
+    0 0 / var(--paper-tooth) var(--paper-tear) repeat-x;
+  --paper-shadow: drop-shadow(0 2px 1px rgb(73 42 20 / 14%))
+    drop-shadow(0 7px 7px rgb(73 42 20 / 12%));
+
+  --z-stage: 0;
+  --z-selection: 1;
+  --z-tools: 5;
+  --z-chrome: 10;
+  --z-action: 15;
+  --z-scrim: 20;
+  --z-sheet: 25;
+  --z-toast: 30;
+  --time-press: 80ms;
+  --time-pop: 220ms;
+  --time-slide: 260ms;
+  --time-pulse: 1800ms;
+  --ease-out: cubic-bezier(.2, .7, .2, 1);
+  --ease-pop: cubic-bezier(.2, 1.55, .4, 1);
+  --motion-count: infinite;
+  --lift: -4px;
+}
+
+/* Recompute where the edge is chosen: inherited custom properties resolve early. */
+:root, :where(.btn__face) {
+  --shadow-raised: 0 4px 0 -2px var(--btn-edge), 0 4px 0 var(--ink),
+    0 7px 8px rgb(73 42 20 / 13%), inset 0 3px 0 rgb(255 255 255 / 35%);
+}
+
+@media (max-width: 359px) {
+  :root { --gutter: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --time-press: 0ms;
+    --time-pop: 0ms;
+    --time-slide: 0ms;
+    --time-pulse: 0ms;
+    --motion-count: 1;
+    --ease-pop: linear;
+    --press-transform: none;
+    --lift: 0px;
+  }
+}

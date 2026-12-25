@@ -1,0 +1,395 @@
+/**
+ * Phomemo T02 (and multi-model) Printer Facade for Possum Print
+ *
+ * Wraps Phomymo's Web Bluetooth transport (`ble.js`) and ESC/POS engine (`printer.js`)
+ * with reactive status subscriptions, concurrency guards, and thermal imaging conversion.
+ */
+
+import { BLETransport } from './ble.js';
+import {
+  loadPrinterDefinitions,
+  getAllPrinterDefinitions,
+  getPrinterDefinition,
+  getDetectedDefinition,
+  getPrinterDescription,
+  getPrinterWidthBytes,
+  getPrinterAlignment,
+  print,
+} from './printer.js';
+import { PRINT } from './constants.js';
+import { BRAND } from '../brand.js';
+import { canvasToThermalCanvas } from '../imaging/dither.js';
+import {
+  T02_WIDTH_PX,
+  T02_WIDTH_BYTES,
+  thermalCanvasToRaster,
+  createTestStripCanvas,
+} from '../imaging/raster.js';
+
+export class PrinterController {
+  constructor() {
+    this.transport = BLETransport.getShared();
+    this._listeners = new Set();
+    this._initPromise = null;
+    this._initialized = false;
+
+    this._status = {
+      available: this.isBluetoothAvailable(),
+      connected: false,
+      connecting: false,
+      printing: false,
+      progress: 0,
+      deviceName: null,
+      detectedModel: null,
+      battery: null,
+      paper: null,
+      cover: null,
+      firmware: null,
+      error: null,
+    };
+
+    this._bindTransportEvents();
+  }
+
+  _bindTransportEvents() {
+    this.transport.onDisconnect = () => {
+      this.transport.resetPrinterInfo();
+      this._updateStatus({
+        connected: false,
+        connecting: false,
+        printing: false,
+        progress: 0,
+        deviceName: null,
+        detectedModel: null,
+        battery: null,
+        paper: null,
+        cover: null,
+        firmware: null,
+      });
+    };
+
+    this.transport.onPrinterInfo = (_field, _value, info) => {
+      this._updateStatus({
+        battery: info.battery ?? this._status.battery,
+        paper: info.paper ?? this._status.paper,
+        cover: info.cover ?? this._status.cover,
+        firmware: info.firmware ?? this._status.firmware,
+      });
+    };
+  }
+
+  _updateStatus(patch) {
+    let changed = false;
+    for (const [key, value] of Object.entries(patch)) {
+      if (this._status[key] !== value) {
+        this._status[key] = value;
+        changed = true;
+      }
+    }
+    if (changed) {
+      this._emit();
+    }
+  }
+
+  _emit() {
+    const snapshot = this.getStatus();
+    for (const listener of this._listeners) {
+      try {
+        listener(snapshot);
+      } catch (err) {
+        console.error('PrinterController listener error:', err);
+      }
+    }
+  }
+
+  /**
+   * Initialize printer definitions (safe to call multiple times; loads once).
+   */
+  async init() {
+    if (this._initialized) {
+      return this.getStatus();
+    }
+    if (!this._initPromise) {
+      this._initPromise = loadPrinterDefinitions()
+        .then(() => {
+          this._initialized = true;
+          this._updateStatus({ available: this.isBluetoothAvailable() });
+        })
+        .catch((err) => {
+          console.error('Failed to initialize printer definitions:', err);
+          this._initialized = true;
+        });
+    }
+    await this._initPromise;
+    return this.getStatus();
+  }
+
+  /**
+   * Check whether Web Bluetooth is supported in this browser.
+   * @returns {boolean}
+   */
+  isBluetoothAvailable() {
+    return typeof navigator !== 'undefined' && BLETransport.isAvailable();
+  }
+
+  /**
+   * Connect to a Phomemo thermal printer via Web Bluetooth picker.
+   * @param {{ showAllDevices?: boolean }} [options]
+   * @returns {Promise<boolean>}
+   */
+  async connect({ showAllDevices = false } = {}) {
+    await this.init();
+
+    if (!this.isBluetoothAvailable()) {
+      const err = new Error('Web Bluetooth is not available in this browser');
+      this._updateStatus({ available: false, error: err.message });
+      throw err;
+    }
+
+    if (this.isConnected()) {
+      return true;
+    }
+
+    if (this._status.connecting) {
+      return false;
+    }
+
+    this._updateStatus({ connecting: true, error: null });
+
+    try {
+      await this.transport.connect({ showAllDevices });
+
+      const deviceName = this.transport.getDeviceName();
+      const detectedDef = getDetectedDefinition(deviceName);
+      const detectedModel = detectedDef ? detectedDef.id : getPrinterDescription(deviceName, 'auto');
+
+      this._updateStatus({
+        available: true,
+        connected: true,
+        connecting: false,
+        deviceName,
+        detectedModel,
+        error: null,
+      });
+
+      // Query hardware telemetry asynchronously without blocking connection completion
+      this._queryPrinterTelemetry();
+      return true;
+    } catch (err) {
+      const isCancelled =
+        err?.name === 'NotFoundError' ||
+        /cancel|chosen|selected/i.test(err?.message || '');
+
+      this._updateStatus({
+        connected: this.isConnected(),
+        connecting: false,
+        error: isCancelled ? null : (err?.message || 'Could not connect to printer'),
+      });
+
+      throw err;
+    }
+  }
+
+  async _queryPrinterTelemetry() {
+    try {
+      await this.transport.queryAll();
+      if (this.isConnected() && this.transport.notifyChar) {
+        await this.transport.delay(100);
+        await this.transport.query('cover');
+      }
+    } catch (err) {
+      console.warn('Printer telemetry query skipped:', err?.message || err);
+    }
+  }
+
+  /**
+   * Disconnect from the currently paired printer.
+   */
+  async disconnect() {
+    try {
+      await this.transport.disconnect();
+    } finally {
+      this.transport.resetPrinterInfo();
+      this._updateStatus({
+        connected: false,
+        connecting: false,
+        printing: false,
+        progress: 0,
+        deviceName: null,
+        detectedModel: null,
+        battery: null,
+        paper: null,
+        cover: null,
+        firmware: null,
+        error: null,
+      });
+    }
+  }
+
+  /**
+   * @returns {boolean}
+   */
+  isConnected() {
+    return Boolean(this.transport && this.transport.isConnected());
+  }
+
+  /**
+   * Return a snapshot of current printer connection, status, and telemetry.
+   */
+  getStatus() {
+    return {
+      ...this._status,
+      available: this.isBluetoothAvailable(),
+      connected: this.isConnected(),
+    };
+  }
+
+  /**
+   * Return all loaded printer definitions from printers.json (+ custom).
+   */
+  getSupportedPrinters() {
+    return getAllPrinterDefinitions();
+  }
+
+  /**
+   * Subscribe to status/telemetry/progress changes.
+   * @param {(status: Object) => void} listener
+   * @returns {() => void} unsubscribe function
+   */
+  subscribe(listener) {
+    if (typeof listener !== 'function') {
+      return () => {};
+    }
+    this._listeners.add(listener);
+    return () => {
+      this._listeners.delete(listener);
+    };
+  }
+
+  _resolveWidthBytes(deviceName, printerModel) {
+    // Guard against fallback to 72 bytes if printers.json hasn't loaded yet for T02
+    if (printerModel === 't02' && !getPrinterDefinition('t02')) {
+      return T02_WIDTH_BYTES;
+    }
+    return getPrinterWidthBytes(deviceName, printerModel);
+  }
+
+  /**
+   * Dither, rasterize, and print any HTMLCanvasElement to the connected printer.
+   *
+   * @param {HTMLCanvasElement} sourceCanvas
+   * @param {Object} [options]
+   * @param {'threshold'|'atkinson'|'floyd'|'halftone'|'comic'} [options.ditherMode='threshold']
+   * @param {number} [options.brightness=0]
+   * @param {number} [options.contrast=0]
+   * @param {number} [options.density=6]
+   * @param {number} [options.feed=40]
+   * @param {number} [options.maxHeightPx=800]
+   * @param {string} [options.printerModel='t02']
+   * @param {(percent: number) => void} [options.onProgress]
+   */
+  async printCanvas(
+    sourceCanvas,
+    {
+      ditherMode = 'threshold',
+      brightness = 0,
+      contrast = 0,
+      density = PRINT.DEFAULT_DENSITY,
+      feed = 40,
+      maxHeightPx = 800,
+      printerModel = 't02',
+      onProgress = null,
+    } = {}
+  ) {
+    await this.init();
+
+    if (this._status.printing) {
+      throw new Error('A print job is already in progress');
+    }
+
+    if (!this.isConnected()) {
+      const err = new Error('Printer is not connected');
+      this._updateStatus({ error: err.message });
+      throw err;
+    }
+
+    const deviceName = this.transport.getDeviceName();
+    const widthBytes = this._resolveWidthBytes(deviceName, printerModel);
+    const alignment = getPrinterAlignment(deviceName, printerModel);
+    const targetWidth = Math.min(T02_WIDTH_PX, widthBytes * 8);
+
+    this._updateStatus({ printing: true, progress: 0, error: null });
+
+    const handleProgress = (percent) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+      this._updateStatus({ progress: clamped });
+      if (typeof onProgress === 'function') {
+        try {
+          onProgress(clamped);
+        } catch (err) {
+          console.error('onProgress callback error:', err);
+        }
+      }
+    };
+
+    try {
+      const thermalCanvas = canvasToThermalCanvas(sourceCanvas, {
+        mode: ditherMode,
+        targetWidth,
+        maxHeightPx,
+        brightness,
+        contrast,
+      });
+
+      const raster = thermalCanvasToRaster(thermalCanvas, widthBytes, alignment);
+
+      await print(this.transport, raster, {
+        isBLE: true,
+        deviceName,
+        printerModel,
+        density,
+        feed,
+        onProgress: handleProgress,
+      });
+
+      handleProgress(100);
+      return {
+        widthBytes: raster.widthBytes,
+        heightLines: raster.heightLines,
+        byteLength: raster.data.length,
+      };
+    } catch (err) {
+      const message = err?.message || 'Bluetooth print failed';
+      this._updateStatus({
+        connected: this.isConnected(),
+        error: message,
+      });
+      throw err;
+    } finally {
+      this._updateStatus({ printing: false });
+    }
+  }
+
+  /**
+   * Print a compact calibration & density test strip.
+   */
+  async printTestStrip({
+    density = PRINT.DEFAULT_DENSITY,
+    feed = 40,
+    printerModel = 't02',
+    onProgress = null,
+  } = {}) {
+    const testCanvas = createTestStripCanvas(BRAND.name, density);
+    return this.printCanvas(testCanvas, {
+      ditherMode: 'threshold',
+      density,
+      feed,
+      maxHeightPx: 320,
+      printerModel,
+      onProgress,
+    });
+  }
+}
+
+export const printerController = new PrinterController();
+export default printerController;

@@ -1,17 +1,16 @@
 /**
  * Centralized Brand Configuration
- * Edit brand.config.json (and sync manifest/HTML via scripts/sync-brand.mjs)
- * or change values here to rename the app cleanly everywhere.
+ * Generated from brand.config.json via scripts/sync-brand.mjs
  */
 export const BRAND = Object.freeze({
-  name: 'Possum Print',
-  shortName: 'Possum Print',
-  slug: 'possum-print',
-  tagline: 'Offline sticker studio for little makers',
-  domain: 'sticker.maybalco.com',
-  storagePrefix: 'possum_print',
-  mascotName: 'Possum',
-  repoUrl: 'https://github.com/rogersau/possum-print',
+  name: "Possum Print",
+  shortName: "Possum Print",
+  slug: "possum-print",
+  tagline: "Offline sticker studio for little makers",
+  domain: "sticker.maybalco.com",
+  storagePrefix: "possum_print",
+  mascotName: "Possum",
+  repoUrl: "https://github.com/rogersau/possum-print",
 });
 
 /**
