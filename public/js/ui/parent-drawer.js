@@ -61,9 +61,9 @@ const MODE_DEFINITIONS = Object.freeze([
   { key: 'activities', label: 'Play', iconName: 'play' },
 ]);
 
-const FEED_MIN = 16;
-const FEED_MAX = 96;
-const FEED_STEP = 4;
+const FEED_MIN = 0;
+const FEED_MAX = 240;
+const FEED_STEP = 24;
 
 /**
  * Create the Parent Math Gate & Grown-ups Settings Drawer controllers.
@@ -708,15 +708,21 @@ export function createParentControls({
     feedSlider.step = String(FEED_STEP);
     feedSlider.value = String(clampedFeed);
 
+    const formatFeedLabel = (dots) => {
+      const lines = Math.round(dots / 24);
+      const lineWord = lines === 1 ? 'line' : 'lines';
+      return `${dots} dots (${pxToMm(dots).toFixed(1)} mm · ${lines} ${lineWord})`;
+    };
+
     const feedValueEl = document.createElement('span');
     feedValueEl.className = 'slider-value';
-    feedValueEl.style.minWidth = '112px';
-    feedValueEl.textContent = `${clampedFeed} dots (${pxToMm(clampedFeed).toFixed(1)} mm)`;
+    feedValueEl.style.minWidth = '140px';
+    feedValueEl.textContent = formatFeedLabel(clampedFeed);
 
     const applyFeedValue = (raw) => {
       const nextVal = Math.max(FEED_MIN, Math.min(FEED_MAX, Math.round(raw)));
       feedSlider.value = String(nextVal);
-      feedValueEl.textContent = `${nextVal} dots (${pxToMm(nextVal).toFixed(1)} mm)`;
+      feedValueEl.textContent = formatFeedLabel(nextVal);
       const next = updateSettings({ feedDots: nextVal });
       onSettingsChanged?.(next);
     };

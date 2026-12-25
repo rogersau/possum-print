@@ -295,7 +295,7 @@ export class PrinterController {
       brightness = 0,
       contrast = 0,
       density = PRINT.DEFAULT_DENSITY,
-      feed = 40,
+      feed = 120,
       maxHeightPx = 800,
       printerModel = 't02',
       onProgress = null,
@@ -375,7 +375,7 @@ export class PrinterController {
    */
   async printTestStrip({
     density = PRINT.DEFAULT_DENSITY,
-    feed = 40,
+    feed = 120,
     printerModel = 't02',
     onProgress = null,
   } = {}) {

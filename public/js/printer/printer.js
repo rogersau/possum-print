@@ -250,7 +250,9 @@ function densityToHeatTime(density) {
 // ESC/POS commands for M-series
 const CMD = {
   INIT: new Uint8Array([0x1b, 0x40]),
-  FEED: (dots) => new Uint8Array([0x1b, 0x4a, dots]),
+  FEED: (dots) => new Uint8Array([0x1b, 0x4a, dots & 0xff]),
+  // ESC d n - feed n text lines (~24 dots / 3 mm each; native feed honored by Phomemo T02/M02)
+  FEED_LINES: (lines) => new Uint8Array([0x1b, 0x64, lines & 0xff]),
   // Standard ESC/POS density (GS | n) - may not work on all printers
   DENSITY: (level) => new Uint8Array([0x1d, 0x7c, level]),
   // ESC 7 - Heat settings (n1=max dots, n2=heat time, n3=heat interval)
@@ -1035,10 +1037,20 @@ async function printBLE(transport, data, widthBytes, heightLines, density, feed,
     }
   }
 
-  // Feed after print
+  // Feed lead-out after print so sticker clears the tear bar cleanly
   await transport.delay(300);
-  console.log(`Sending feed (${feed} dots)...`);
-  await transport.send(CMD.FEED(feed));
+  if (feed > 0) {
+    const feedLines = Math.min(10, Math.floor(feed / 24));
+    const remainderDots = Math.max(0, feed - feedLines * 24);
+    console.log(`Sending lead-out feed (${feed} dots => ${feedLines} lines + ${remainderDots} dots)...`);
+    if (feedLines > 0) {
+      await transport.send(CMD.FEED_LINES(feedLines));
+      await transport.delay(150);
+    }
+    if (remainderDots > 0) {
+      await transport.send(CMD.FEED(remainderDots));
+    }
+  }
   await transport.delay(800);
 
   console.log('Print complete!');

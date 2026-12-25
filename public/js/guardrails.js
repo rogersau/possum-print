@@ -11,12 +11,15 @@ import { storageKey } from './brand.js';
 const SETTINGS_KEY = storageKey('settings');
 const USAGE_KEY = storageKey('usage');
 
+const CURRENT_SETTINGS_VERSION = 2;
+
 export const DEFAULT_SETTINGS = Object.freeze({
+  settingsVersion: CURRENT_SETTINGS_VERSION,
   dailyLimit: 10, // 0 = unlimited
   cooldownSeconds: 10,
   maxLengthMm: 100,
   density: 6,
-  feedDots: 40,
+  feedDots: 120, // 15.0 mm (5 ESC d lines) to clear Phomemo T02 tear bar
   printerModel: 't02',
   enabledModes: Object.freeze({
     doodle: true,
@@ -80,12 +83,20 @@ function sanitizeSettings(raw) {
         : DEFAULT_SETTINGS.enabledModes[mode];
   }
 
+  const storedVersion = Number(src.settingsVersion) || 1;
+  // Auto-upgrade legacy default 40-dot feed (5 mm) to T02 tear-bar lead-out (120 dots / 15 mm)
+  const rawFeedDots =
+    storedVersion < CURRENT_SETTINGS_VERSION && Number(src.feedDots) === 40
+      ? DEFAULT_SETTINGS.feedDots
+      : src.feedDots;
+
   return {
+    settingsVersion: CURRENT_SETTINGS_VERSION,
     dailyLimit: clampInt(src.dailyLimit, 0, 500, DEFAULT_SETTINGS.dailyLimit),
     cooldownSeconds: clampInt(src.cooldownSeconds, 0, 600, DEFAULT_SETTINGS.cooldownSeconds),
     maxLengthMm: clampInt(src.maxLengthMm, 20, 200, DEFAULT_SETTINGS.maxLengthMm),
     density: clampInt(src.density, 1, 8, DEFAULT_SETTINGS.density),
-    feedDots: clampInt(src.feedDots, 0, 160, DEFAULT_SETTINGS.feedDots),
+    feedDots: clampInt(rawFeedDots, 0, 240, DEFAULT_SETTINGS.feedDots),
     printerModel:
       typeof src.printerModel === 'string' && src.printerModel.trim()
         ? src.printerModel.trim()
