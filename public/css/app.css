@@ -1,6 +1,7 @@
 /* ==========================================================================
-   Possum Print — Application Stylesheet
-   Built directly on public/css/tokens.css and docs/DESIGN.md.
+   Possum Print — v2 Simplified Application Stylesheet
+   Implements docs/DESIGN.md pixel-for-pixel on top of public/css/tokens.css.
+   Paper first · Continuous cream desk · Strict three-level emphasis.
    ========================================================================== */
 
 /* --------------------------------------------------------------------------
@@ -78,7 +79,7 @@ svg {
 }
 
 /* --------------------------------------------------------------------------
-   2. Viewport, Board & Workspace Shell Geometry
+   2. Viewport, Board & Workspace Shell Geometry (Paper First!)
    -------------------------------------------------------------------------- */
 
 .viewport {
@@ -108,7 +109,7 @@ svg {
 
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: var(--header-h) minmax(0, 1fr) var(--action-h) var(--nav-h);
+  grid-template-rows: var(--studio-header-h) minmax(0, 1fr) var(--studio-nav-h);
 }
 
 .board > * {
@@ -116,8 +117,9 @@ svg {
   min-height: 0;
 }
 
-/* Active mode accent variables propagate to selected chips and controls */
-.board[data-mode="draw"] {
+/* Mode accent variables propagate to selected tools, fills, and pickers */
+.board[data-mode="draw"],
+.board[data-mode="doodle"] {
   --mode-accent: var(--draw);
   --mode-edge: var(--draw-edge);
 }
@@ -125,14 +127,12 @@ svg {
 .board[data-mode="stickers"] {
   --mode-accent: var(--stickers);
   --mode-edge: var(--stickers-edge);
-  --tray-h: 208px;
 }
 
 .board[data-mode="photobooth"],
 .board[data-mode="camera"] {
   --mode-accent: var(--camera);
   --mode-edge: var(--camera-edge);
-  --tray-h: 216px;
 }
 
 .board[data-mode="badges"] {
@@ -140,18 +140,22 @@ svg {
   --mode-edge: var(--badges-edge);
 }
 
-.board[data-mode="play"] {
+.board[data-mode="play"],
+.board[data-mode="activities"] {
   --mode-accent: var(--play);
   --mode-edge: var(--play-edge);
 }
 
+/* Workspace: flexible paper stage + state-driven integrated tray */
 .workspace {
+  --tray-h: var(--studio-tray-two);
+
   min-width: 0;
   min-height: 0;
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) var(--tray-h);
+  grid-template-rows: minmax(0, 1fr) var(--tray-h, var(--studio-tray-two));
 }
 
 .workspace > * {
@@ -159,8 +163,31 @@ svg {
   min-height: 0;
 }
 
+.workspace[data-tray="none"] {
+  --tray-h: 0px;
+}
+
+.workspace[data-tray="none"] .tray {
+  display: none;
+}
+
+.workspace[data-tray="one"] {
+  --tray-h: var(--studio-tray-one);
+}
+
+.workspace[data-tray="two"] {
+  --tray-h: var(--studio-tray-two);
+}
+
+.workspace[data-tray="live"] {
+  --tray-h: var(--studio-tray-live);
+}
+
 /* --------------------------------------------------------------------------
-   3. Icons & Tactile Button System (.btn + .btn__face)
+   3. Icons & Three-Level Button System (.btn + .btn__face)
+      Level 3 (default): Quiet — transparent face, no border/shadow/lift
+      Level 2 (.btn--tool, .chip, .btn--fill, .mode): Flat tools; selected lifts
+      Level 1 (.btn--hero ONLY): Chunky rubber edge, ink border, hero shadow
    -------------------------------------------------------------------------- */
 
 .icon {
@@ -195,6 +222,7 @@ svg {
   height: 48px;
 }
 
+/* Stationary native button hit area (>= 56x56) */
 .btn {
   position: relative;
   display: inline-flex;
@@ -213,6 +241,7 @@ svg {
   vertical-align: middle;
 }
 
+/* Level 3 — Quiet default face */
 .btn__face {
   position: relative;
   flex: 1 1 auto;
@@ -225,15 +254,17 @@ svg {
   gap: 6px;
   padding: 0 var(--space-3);
   font: var(--type-button);
-  color: var(--ink);
-  background: var(--surface);
-  border: var(--stroke);
+  color: var(--ink-muted);
+  background: var(--quiet-face);
+  border: 0;
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-raised);
+  box-shadow: none;
+  transform: none;
   transition:
     transform var(--time-press) var(--ease-out),
     box-shadow var(--time-press) var(--ease-out),
-    background-color var(--time-press) var(--ease-out);
+    background-color var(--time-press) var(--ease-out),
+    color var(--time-press) var(--ease-out);
 }
 
 .btn__label {
@@ -243,6 +274,27 @@ svg {
   white-space: nowrap;
 }
 
+/* Quiet press feedback (low specificity via :where so variants keep their own fills) */
+:where(.btn:not(:disabled):active, .btn:not(:disabled).is-pressed) .btn__face {
+  background: var(--quiet-feedback);
+  color: var(--ink);
+}
+
+/* Quiet disabled: transparent with muted opacity */
+.btn:disabled {
+  cursor: not-allowed;
+}
+
+:where(.btn:disabled) .btn__face {
+  background: var(--quiet-face);
+  color: var(--ink-muted);
+  opacity: 0.42;
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Shape & sizing helpers */
 .btn--icon .btn__face {
   padding: 0;
 }
@@ -263,7 +315,19 @@ svg {
   border-radius: var(--radius-pill);
 }
 
+.btn--circle .btn__face {
+  border-radius: 50%;
+  padding: 0;
+}
+
 .btn--flat .btn__face {
+  box-shadow: none;
+}
+
+.btn--quiet .btn__face {
+  background: var(--quiet-face);
+  color: var(--ink-muted);
+  border: 0;
   box-shadow: none;
 }
 
@@ -271,73 +335,209 @@ svg {
   width: 100%;
 }
 
-/* Color variants */
-.btn--primary .btn__face {
+/* Small indicator badge (e.g. active Stamp on Draw's More button, Effects badge) */
+.btn__badge,
+.more-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--mode-accent);
+  border: 1.5px solid var(--ink);
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.btn__badge svg,
+.more-badge svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* --- Level 2 — Tools (.btn--tool, .chip, .play-tab, .preset-chip, .font-chip) --- */
+
+.btn--tool .btn__face,
+.chip .btn__face,
+.play-tab .btn__face,
+.preset-chip .btn__face,
+.font-chip .btn__face {
+  background: var(--tool-face);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+}
+
+.btn--tool:not(:disabled):active .btn__face,
+.chip:not(:disabled):active .btn__face,
+.play-tab:not(:disabled):active .btn__face,
+.preset-chip:not(:disabled):active .btn__face,
+.font-chip:not(:disabled):active .btn__face {
+  background: var(--inset);
+  color: var(--ink);
+  transform: scale(0.97);
+}
+
+.btn--tool:disabled .btn__face,
+.chip:disabled .btn__face,
+.play-tab:disabled .btn__face,
+.preset-chip:disabled .btn__face,
+.font-chip:disabled .btn__face {
+  background: var(--tool-face);
+  color: var(--disabled-ink);
+  opacity: 0.48;
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+
+/* --- Level 2 — Flat Prominent Fills (.btn--fill & semantic flat tints) --- */
+
+.btn--fill {
+  --fill-bg: var(--mode-accent);
+}
+
+.btn--fill .btn__face {
+  background: var(--fill-bg);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--radius-pill);
+}
+
+.btn--primary,
+.btn--connected {
+  --fill-bg: var(--connected);
+}
+
+.btn--primary .btn__face,
+.btn--connected .btn__face {
   background: var(--connected);
-  --btn-edge: var(--connected-edge);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+}
+
+.btn--accent {
+  --fill-bg: var(--mode-accent);
 }
 
 .btn--accent .btn__face {
   background: var(--mode-accent);
-  --btn-edge: var(--mode-edge);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
 }
 
-.btn--mint .btn__face,
-.btn--shuffle .btn__face {
+.btn--mint {
+  --fill-bg: var(--play);
+}
+
+.btn--mint .btn__face {
   background: var(--play);
-  --btn-edge: var(--play-edge);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+}
+
+.btn--warning {
+  --fill-bg: var(--warning);
 }
 
 .btn--warning .btn__face {
   background: var(--warning);
-  --btn-edge: var(--stickers-edge);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+}
+
+.btn--danger {
+  --fill-bg: var(--danger);
 }
 
 .btn--danger .btn__face {
   background: var(--danger);
   color: #fff;
-  --btn-edge: #6f0f1d;
+  border: 0;
+  box-shadow: none;
+}
+
+.btn--danger-soft {
+  --fill-bg: var(--danger-soft);
 }
 
 .btn--danger-soft .btn__face {
   background: var(--danger-soft);
   color: var(--danger);
-  --btn-edge: #d98d8b;
-}
-
-/* Press state */
-.btn:not(:disabled):active .btn__face,
-.btn:not(:disabled).is-pressed .btn__face {
-  transform: var(--press-transform);
-  box-shadow: var(--shadow-pressed);
-}
-
-.btn--flat:not(:disabled):active .btn__face {
-  transform: scale(0.96);
+  border: 0;
   box-shadow: none;
 }
 
-/* Disabled state: neutral flat pair, no shadow */
-.btn:disabled {
-  cursor: not-allowed;
+.btn--fill:not(:disabled):active .btn__face,
+.btn--primary:not(:disabled):active .btn__face,
+.btn--connected:not(:disabled):active .btn__face,
+.btn--accent:not(:disabled):active .btn__face,
+.btn--mint:not(:disabled):active .btn__face,
+.btn--warning:not(:disabled):active .btn__face,
+.btn--danger:not(:disabled):active .btn__face,
+.btn--danger-soft:not(:disabled):active .btn__face {
+  filter: brightness(0.95);
+  transform: scale(0.98);
+  box-shadow: none;
 }
 
-.btn:disabled .btn__face {
-  background: var(--disabled);
-  color: var(--disabled-ink);
-  border-color: var(--disabled-ink);
+/* White art tiles: borderless white --paper, zero lift */
+.sticker-tile .btn__face,
+.recent-thumb .btn__face,
+.box-item .btn__face,
+.frame-chip .btn__face {
+  background: var(--paper);
+  color: var(--ink);
+  border: 0;
   box-shadow: none;
   transform: none;
 }
 
-/* Selected chip / pressed toggle state */
-.btn[aria-pressed="true"]:not(:disabled) .btn__face,
-.btn[aria-selected="true"]:not(:disabled) .btn__face,
-.btn.chip--selected:not(:disabled) .btn__face,
-.btn.is-selected:not(:disabled) .btn__face {
+.sticker-tile:not(:disabled):active .btn__face,
+.recent-thumb:not(:disabled):active .btn__face,
+.box-item:not(:disabled):active .btn__face,
+.frame-chip:not(:disabled):active .btn__face {
+  background: var(--quiet-feedback);
+  color: var(--ink);
+  transform: scale(0.97);
+}
+
+/* --- Level 2 — Selected State (scoped strictly to choice/tool controls) --- */
+
+:is(.btn--tool, .chip, .frame-chip, .font-chip, .play-tab):is(
+  [aria-pressed="true"],
+  [aria-selected="true"],
+  [aria-current="page"],
+  .chip--selected,
+  .is-selected
+):not(:disabled) .btn__face {
   background: var(--mode-accent);
-  --btn-edge: var(--mode-edge);
-  box-shadow: var(--shadow-raised), inset 0 0 0 2px var(--ink);
+  color: var(--ink);
+  border: var(--stroke-selected);
+  box-shadow: var(--shadow-selected);
+  transform: translateY(var(--lift-selected));
+}
+
+:is(.btn--tool, .chip, .frame-chip, .font-chip, .play-tab):is(
+  [aria-pressed="true"],
+  [aria-selected="true"],
+  [aria-current="page"],
+  .chip--selected,
+  .is-selected
+):not(:disabled):active .btn__face {
+  background: var(--mode-accent);
+  color: var(--ink);
+  transform: translateY(0);
+  box-shadow: none;
 }
 
 .chip__check {
@@ -347,14 +547,93 @@ svg {
   flex: 0 0 18px;
 }
 
-.btn[aria-pressed="true"] .chip__check,
-.btn[aria-selected="true"] .chip__check,
-.btn.chip--selected .chip__check,
-.btn.is-selected .chip__check {
+:is(.btn--tool, .chip, .frame-chip, .font-chip, .play-tab):is(
+  [aria-pressed="true"],
+  [aria-selected="true"],
+  .chip--selected,
+  .is-selected
+) .chip__check {
   display: block;
 }
 
-/* Focus-visible outlines hug the visible button face */
+/* --- Level 1 — Hero (.btn--hero ONLY gets 3D rubber edge & shadow) --- */
+
+.btn--hero {
+  --hero-bg: var(--connected);
+  --hero-edge: var(--connected-edge);
+  --btn-edge: var(--hero-edge);
+}
+
+.btn--hero.btn--accent {
+  --hero-bg: var(--mode-accent);
+  --hero-edge: var(--mode-edge);
+}
+
+.btn--hero.btn--shuffle,
+.btn--hero.btn--mint {
+  --hero-bg: var(--play);
+  --hero-edge: var(--play-edge);
+}
+
+.btn--hero.btn--shutter {
+  --hero-bg: var(--camera);
+  --hero-edge: var(--camera-edge);
+}
+
+.btn--hero.btn--danger {
+  --hero-bg: var(--danger);
+  --hero-edge: #6f0f1d;
+}
+
+.btn--hero .btn__face {
+  background: var(--hero-bg);
+  color: var(--ink);
+  border: var(--stroke-hero);
+  border-radius: var(--radius-pill);
+  box-shadow: var(--shadow-hero);
+  font: var(--studio-type-action);
+  padding: 0 var(--space-4);
+  gap: 8px;
+}
+
+.btn--hero.btn--danger .btn__face {
+  color: #fff;
+}
+
+.btn--hero .icon,
+.btn--hero svg {
+  width: var(--icon);
+  height: var(--icon);
+  flex: 0 0 auto;
+}
+
+.btn--hero:not(:disabled):active .btn__face,
+.btn--hero:not(:disabled).is-pressed .btn__face {
+  background: var(--hero-bg);
+  color: var(--ink);
+  filter: none;
+  transform: var(--press-hero);
+  box-shadow: var(--shadow-hero-down);
+}
+
+.btn--hero.btn--danger:not(:disabled):active .btn__face {
+  color: #fff;
+}
+
+/* Disabled primary / fill / hero / print: flat disabled pair, zero border/shadow */
+.btn--fill:disabled .btn__face,
+.btn--primary:disabled .btn__face,
+.btn--hero:disabled .btn__face,
+.btn--print:disabled .btn__face {
+  background: var(--disabled);
+  color: var(--disabled-ink);
+  opacity: 1;
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Focus-visible outlines hug the visible button face independently of selection */
 .btn:focus-visible {
   outline: none;
 }
@@ -365,53 +644,109 @@ svg {
 }
 
 /* --------------------------------------------------------------------------
-   4. Top Bar (.topbar)
+   4. Single-Row Header (.topbar — 60px high)
    -------------------------------------------------------------------------- */
 
 .topbar {
   position: relative;
   z-index: var(--z-chrome);
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 2px var(--gutter) 6px;
+  display: block;
+  height: var(--studio-header-h);
+  padding: 0;
 }
 
 .topbar__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 112px 84px;
-  gap: var(--space-2);
-  align-items: stretch;
-  min-height: var(--target);
+  grid-template-columns: 36px minmax(56px, 104px) max-content 1fr repeat(3, 56px);
+  align-items: center;
+  gap: 0;
+  padding: 2px var(--gutter);
+  height: var(--studio-header-h);
 }
 
-/* When daily ticket limit is off/unlimited, remove the 3rd column & gap */
+.topbar__row > * {
+  grid-row: 1;
+  min-width: 0;
+}
+
+/* Anchor right-side quiet utilities so layout works with or without a spacer node */
+.topbar__row > .btn--box,
+.topbar__box {
+  grid-column: -4 / -3;
+}
+
+.topbar__row > .btn--mute,
+.topbar__mute {
+  grid-column: -3 / -2;
+}
+
+.topbar__row > .btn--parent,
+.topbar__parent {
+  grid-column: -2 / -1;
+}
+
+/* Unlimited tickets: hide passive count entirely */
 .topbar__row--unlimited {
-  grid-template-columns: minmax(0, 1fr) 112px;
+  grid-template-columns: 36px minmax(56px, 104px) 1fr repeat(3, 56px);
 }
 
 .topbar__row--unlimited .tickets {
   display: none;
 }
 
-.topbar__row--tools {
-  grid-template-columns: minmax(0, 1fr) var(--target) var(--target);
+/* Narrow fallback when Mute moves into Sticker Box sheet header */
+.topbar__row--no-mute,
+.topbar__row--compact-mute {
+  grid-template-columns: 36px minmax(56px, 104px) max-content 1fr repeat(2, 56px);
 }
 
-/* Brand pill */
-.brand {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
+.topbar__row--no-mute .topbar__mute,
+.topbar__row--no-mute > .btn--mute,
+.topbar__row--compact-mute .topbar__mute,
+.topbar__row--compact-mute > .btn--mute {
+  display: none;
+}
+
+.topbar__row--no-mute .topbar__box,
+.topbar__row--no-mute > .btn--box,
+.topbar__row--compact-mute .topbar__box,
+.topbar__row--compact-mute > .btn--box {
+  grid-column: -3 / -2;
+}
+
+.topbar__row--no-mute .topbar__parent,
+.topbar__row--no-mute > .btn--parent,
+.topbar__row--compact-mute .topbar__parent,
+.topbar__row--compact-mute > .btn--parent {
+  grid-column: -2 / -1;
+}
+
+.topbar__row--unlimited.topbar__row--no-mute,
+.topbar__row--unlimited.topbar__row--compact-mute {
+  grid-template-columns: 36px minmax(56px, 104px) 1fr repeat(2, 56px);
+}
+
+.topbar__spacer {
   min-width: 0;
-  height: var(--target);
-  padding: var(--space-1) 6px;
-  background: var(--surface);
-  border: var(--stroke);
-  border-radius: var(--radius-md);
 }
 
+/* Clean 36x36 possum mascot — no boxed brand capsule */
+.brand-mark,
+.brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.brand-mark img,
+.brand-mark svg,
 .brand img,
 .brand__mascot {
   width: 36px;
@@ -422,75 +757,143 @@ svg {
 
 .brand__name,
 .brand [data-brand-name] {
-  min-width: 0;
-  font: 600 clamp(0.9375rem, 4.1vw, 1.125rem) / 1.1 var(--font-display);
-  color: var(--ink);
-  white-space: nowrap;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
   overflow: hidden;
-  text-overflow: ellipsis;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
-/* Compact tools button (shown only on ultra-short screens <= 460px) */
-.topbar__tools-toggle {
-  display: none;
-}
-
-/* Printer status pill button (112px wide) */
+/* Compact flat printer pill inside a full 56px-tall hit target (NO border, NO shadow, NO pulse) */
 .printer {
+  --printer-bg: var(--tool-face);
   width: 100%;
-  min-width: 0;
+  min-width: var(--target);
+  min-height: var(--target);
+  height: var(--target);
+  align-items: center;
+  padding: 0 2px;
 }
 
 .printer .btn__face {
-  padding: 0 8px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 10px;
   gap: 5px;
-  font: 600 1rem/1.1 var(--font-display);
+  border-radius: var(--radius-pill);
+  border: 0;
+  box-shadow: none;
+  background: var(--printer-bg);
+  color: var(--ink);
+  font: 600 0.875rem/1 var(--font-display);
 }
 
 .printer .icon,
 .printer svg {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
 }
 
-.printer[data-state="disconnected"] .btn__face {
-  background: var(--disconnected);
-  --btn-edge: var(--draw-edge);
-  animation: printer-pulse var(--time-pulse) ease-in-out var(--motion-count);
+.printer__label {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.printer[data-state="connecting"] .btn__face {
-  background: var(--connecting);
-  --btn-edge: #b7771d;
+.printer__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 8px;
+  background: var(--ink-muted);
 }
 
-.printer[data-state="connected"] .btn__face {
-  background: var(--connected);
-  --btn-edge: var(--connected-edge);
+.printer[data-state="disconnected"] {
+  --printer-bg: var(--disconnected);
 }
 
-.printer[data-state="warning"] .btn__face {
-  background: var(--warning);
-  --btn-edge: var(--stickers-edge);
+.printer[data-state="disconnected"] .printer__dot {
+  background: var(--draw-edge);
 }
 
-.printer[data-state="demo"] .btn__face {
-  background: var(--surface);
-  --btn-edge: #c9ac89;
+.printer[data-state="connecting"] {
+  --printer-bg: var(--connecting);
+}
+
+.printer[data-state="connecting"] .printer__dot {
+  background: var(--stickers-edge);
+}
+
+.printer[data-state="connected"] {
+  --printer-bg: var(--connected);
+}
+
+.printer[data-state="connected"] .printer__dot {
+  background: var(--connected-edge);
+}
+
+.printer[data-state="warning"] {
+  --printer-bg: var(--warning);
+}
+
+.printer[data-state="warning"] .printer__dot {
+  background: var(--danger);
+}
+
+.printer[data-state="demo"] {
+  --printer-bg: var(--tool-face);
+}
+
+.printer:not(:disabled):active .btn__face {
+  background: var(--printer-bg);
+  color: var(--ink);
+  filter: brightness(0.95);
+  transform: scale(0.97);
+  box-shadow: none;
+}
+
+.printer:disabled .btn__face {
+  background: var(--printer-bg);
+  color: var(--ink);
+  opacity: 0.78;
 }
 
 .printer__spinner {
-  width: 20px;
-  height: 20px;
-  flex: 0 0 20px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
   border: 2.5px solid rgb(48 41 57 / 24%);
   border-top-color: var(--ink);
   border-radius: 50%;
   animation: spin 750ms linear infinite;
 }
 
-/* 32x16 four-segment battery icon */
+/* Friendly printer status popover (connected / warning) */
+.printer-popover {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: var(--gutter);
+  right: var(--gutter);
+  z-index: var(--z-sheet);
+  background: var(--surface);
+  border: var(--stroke-soft);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sheet);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* 32x16 four-segment battery icon (used inside printer status popover/settings) */
 .battery {
   display: inline-flex;
   align-items: center;
@@ -540,104 +943,106 @@ svg {
   color: var(--ink);
 }
 
-/* Passive ticket star counter (84px wide) */
+/* Passive flat ticket counter — no boxed capsule */
 .tickets {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-height: var(--target);
-  padding: 4px 5px;
-  background: var(--surface);
-  border: var(--stroke);
-  border-radius: var(--radius-md);
-  color: var(--ink);
-}
-
-.tickets__stars {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 1px;
-}
-
-.tickets__star {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
-  fill: none;
-  stroke: var(--ink);
-  stroke-width: 2;
-}
-
-.tickets__star--filled {
-  fill: var(--ticket);
-  stroke: var(--ticket-edge);
+  gap: 3px;
+  min-height: 36px;
+  padding: 0 6px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  white-space: nowrap;
 }
 
 .tickets__ticket-icon {
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   color: var(--ticket-edge);
   fill: var(--ticket);
 }
 
 .tickets__count {
-  font: 700 1.125rem/1 var(--font-display);
+  font: 700 1rem/1 var(--font-display);
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
 }
 
 .tickets[data-state="empty"] {
-  background: var(--inset);
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
+  background: transparent;
+  color: var(--ink-muted);
 }
 
 .tickets__moon {
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   color: var(--badges-edge);
 }
 
-/* Row 2 controls: Sticker Box, Mute, Parent Gear */
-.btn--box .btn__face {
-  justify-content: center;
-  gap: var(--space-2);
+/* Quiet right-side 56x56 header buttons: Box, Mute, Gear */
+.topbar__box,
+.topbar__mute,
+.topbar__parent,
+.btn--box,
+.btn--mute,
+.btn--parent {
+  width: var(--target);
+  height: var(--target);
+  min-width: var(--target);
+  min-height: var(--target);
+}
+
+.topbar__box .btn__face,
+.topbar__mute .btn__face,
+.topbar__parent .btn__face,
+.btn--mute .btn__face,
+.btn--parent .btn__face {
+  padding: 0;
+  background: var(--quiet-face);
+  color: var(--ink-muted);
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Mute MUST stay quiet in both states — only speaker/slash icon changes */
+.btn--mute[aria-pressed="true"] .btn__face,
+.btn--mute[aria-pressed="false"] .btn__face {
+  background: var(--quiet-face);
+  color: var(--ink-muted);
+  border: 0;
+  box-shadow: none;
+  transform: none;
+}
+
+.btn--mute:not(:disabled):active .btn__face,
+.btn--parent:not(:disabled):active .btn__face,
+.topbar__box:not(:disabled):active .btn__face {
+  background: var(--quiet-feedback);
+  color: var(--ink);
+  transform: none;
+  box-shadow: none;
 }
 
 .box-count {
+  position: absolute;
+  top: 6px;
+  right: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
   border-radius: var(--radius-pill);
-  background: var(--inset);
-  border: 1.5px solid var(--ink);
-  font: 700 0.8125rem/1 var(--font-display);
+  background: var(--tool-face);
+  font: 700 0.6875rem/1 var(--font-display);
   color: var(--ink);
-}
-
-.btn--mute[aria-pressed="true"]:not(:disabled) .btn__face {
-  background: var(--inset);
-  color: var(--ink-muted);
-  --btn-edge: #b39f89;
-  box-shadow: var(--shadow-raised), inset 0 0 0 2px var(--ink);
-}
-
-.btn--parent .btn__face {
-  background: var(--surface);
-  color: var(--ink-muted);
-  box-shadow: none;
-  padding: 0;
-}
-
-.btn--parent:not(:disabled):active .btn__face {
-  transform: scale(0.96);
-  box-shadow: none;
+  pointer-events: none;
 }
 
 /* --------------------------------------------------------------------------
@@ -677,6 +1082,12 @@ svg {
   stroke: var(--danger);
 }
 
+.btn--clear.is-holding .btn__face,
+.btn--clear[data-holding="true"] .btn__face {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .is-holding .hold-ring__track,
 .is-holding .hold-ring__progress,
 [data-holding="true"] .hold-ring__track,
@@ -685,7 +1096,7 @@ svg {
 }
 
 /* --------------------------------------------------------------------------
-   6. Stage & Thermal Paper Strip (.stage, .paper)
+   6. Continuous Craft Desk Stage & Thermal Paper Strip (.stage, .paper)
    -------------------------------------------------------------------------- */
 
 .stage {
@@ -694,13 +1105,11 @@ svg {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-4);
+  padding: var(--studio-paper-gap);
   overflow: hidden;
-  background-color: var(--inset);
-  background-image: radial-gradient(circle, var(--line) 1.1px, transparent 1.25px);
-  background-size: 16px 16px;
-  border-top: 1px solid var(--line);
-  box-shadow: inset 0 2px 8px rgb(73 42 20 / 8%);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
 }
 
 .paper {
@@ -714,7 +1123,7 @@ svg {
   filter: var(--paper-shadow);
 }
 
-/* Serrated thermal tear edges: mask + -webkit-mask for Android Chrome */
+/* Serrated 5px white thermal tear edges (mask + -webkit-mask for Android Chrome) */
 .paper::before,
 .paper::after {
   content: '';
@@ -825,7 +1234,7 @@ svg {
 .sticker-selection__handle--sw { bottom: -5px; left: -5px; }
 .sticker-selection__handle--se { bottom: -5px; right: -5px; }
 
-/* Camera: live viewfinder, thumbnails, consent, 3-2-1 countdown & 80ms flash */
+/* Camera: live viewfinder, miniatures, on-paper consent, countdown & flash */
 .camera-view {
   position: absolute;
   inset: 0;
@@ -872,6 +1281,7 @@ svg {
   transform: scaleX(-1);
 }
 
+/* Camera before consent: centered directly over the white paper strip */
 .camera-consent {
   position: absolute;
   inset: 0;
@@ -880,15 +1290,23 @@ svg {
   align-items: center;
   justify-content: center;
   gap: var(--space-3);
-  padding: var(--space-4);
-  background: var(--surface);
+  padding: var(--space-6);
+  background: transparent;
   text-align: center;
   pointer-events: auto;
+  overflow-y: auto;
 }
 
 .camera-consent__mascot {
-  width: 72px;
-  height: 72px;
+  width: 112px;
+  height: 112px;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+
+.camera-consent__title {
+  font: var(--type-title);
+  color: var(--ink);
 }
 
 .camera-consent__text {
@@ -899,8 +1317,9 @@ svg {
 
 .camera-consent__actions {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-direction: column;
+  align-items: stretch;
+  width: min(220px, 100%);
   gap: var(--space-2);
 }
 
@@ -928,7 +1347,7 @@ svg {
   padding: 4px 12px;
   border-radius: var(--radius-pill);
   background: var(--surface);
-  border: var(--stroke);
+  border: var(--stroke-soft);
   font: var(--type-tab);
   color: var(--ink);
 }
@@ -959,79 +1378,146 @@ svg {
   padding: 6px 12px;
   background: var(--warning);
   color: var(--ink);
-  border: var(--stroke);
+  border: var(--stroke-selected);
   border-radius: var(--radius-pill);
   font: var(--type-tab);
   white-space: nowrap;
-  box-shadow: 0 3px 10px rgb(48 41 57 / 18%);
+  box-shadow: var(--shadow-selected);
   pointer-events: none;
 }
 
 /* --------------------------------------------------------------------------
-   8. Tool Tray (.tray) & Horizontal Rails (.rail)
+   8. Integrated Tray (.tray) & Horizontal Snap Rails (.rail)
+      Sits directly on the continuous cream desk — NO surface card or ink lip!
    -------------------------------------------------------------------------- */
 
 .tray {
   position: relative;
   z-index: var(--z-tools);
-  background: var(--surface);
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  box-shadow: inset 0 2px 0 var(--ink);
-  padding: 6px var(--gutter);
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  padding: var(--studio-pad) var(--gutter);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  scrollbar-width: thin;
+  justify-content: flex-end;
+  gap: var(--studio-gap);
+  overflow: visible;
 }
 
 .tray__row {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: var(--space-2);
-  align-items: center;
-  min-height: var(--target);
+  gap: var(--studio-gap);
+  align-items: stretch;
+  min-height: var(--studio-row-h);
   flex: 0 0 auto;
-  padding-bottom: 4px;
-  margin-bottom: -4px;
+}
+
+.tray__row > * {
+  min-width: 0;
 }
 
 .tray__row--flex {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  align-items: stretch;
+  gap: var(--studio-gap);
 }
 
-.tray__row--sub {
-  min-height: var(--target);
+.tray__row--four {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.tray__row--five {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .tray__row--slider {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 0 var(--space-1);
+  min-height: var(--target);
 }
 
+/* Standard integrated action row: mode controls on left, PRINT on right */
+.tray__row--action {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--studio-print-w);
+  gap: var(--studio-gap);
+  align-items: stretch;
+  min-height: var(--studio-row-h);
+}
+
+.tray__left {
+  display: flex;
+  align-items: stretch;
+  gap: var(--studio-gap);
+  min-width: 0;
+}
+
+.tray__left > .btn:not(.btn--square) {
+  flex: 1 1 0;
+  min-width: var(--target);
+}
+
+.tray__left--grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--studio-gap);
+}
+
+.tray__print,
+.tray__row--action > .action {
+  display: flex;
+  align-items: stretch;
+  justify-content: stretch;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  min-height: var(--studio-row-h);
+}
+
+/* Live camera second row: centered 72px raised shutter flanked by Flip & Effects */
+.tray__row--live,
 .tray__row--shutter {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: var(--space-3);
+  gap: var(--studio-gap);
   align-items: center;
   justify-items: center;
-  min-height: 80px;
+  height: var(--studio-shutter);
+  min-height: var(--studio-shutter);
 }
 
-/* Horizontal scroll rails (only intentional horizontal scroll in app) */
+/* Badges typing row: preset snap rail + Done button */
+.tray__row--presets,
+.tray__row--typing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--studio-gap);
+  align-items: center;
+  min-height: var(--studio-row-h);
+}
+
+/* Draw sticker placement confirmation bar */
+.tray__row--placement {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  gap: var(--studio-gap);
+  align-items: stretch;
+}
+
+/* Horizontal snap rails — used ONLY in pickers and badge presets */
 .rail {
   display: flex;
   flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--studio-gap);
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x proximity;
@@ -1039,9 +1525,8 @@ svg {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
-  min-height: calc(var(--target) + 8px);
-  padding: 2px 2px 6px 2px;
-  margin: -2px -2px -6px -2px;
+  min-height: var(--studio-row-h);
+  padding: 2px 0;
   flex: 0 0 auto;
 }
 
@@ -1054,7 +1539,7 @@ svg {
   scroll-snap-align: start;
 }
 
-/* Trailing spacer guarantees last rail item clears shadow/edge */
+/* Trailing spacer guarantees last rail item is reachable */
 .rail::after {
   content: '';
   flex: 0 0 var(--space-2);
@@ -1065,20 +1550,13 @@ svg {
   outline-offset: -3px;
 }
 
-.rail--actions {
-  gap: var(--space-2);
-  min-height: calc(var(--target-large) + 8px);
-}
-
-.rail--frames {
-  gap: var(--space-2);
-}
-
 /* --------------------------------------------------------------------------
    9. Mode-Specific Tool Controls
    -------------------------------------------------------------------------- */
 
-/* Draw mode: brush dots & paper length silhouettes */
+/* --- Draw Mode --- */
+
+/* Exact brush dots matching output stroke widths: 6 / 14 / 26 */
 .brush-dot {
   display: block;
   border-radius: 50%;
@@ -1087,13 +1565,13 @@ svg {
 }
 
 .brush-dot--thin {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 .brush-dot--chunky {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 
 .brush-dot--giant {
@@ -1104,7 +1582,7 @@ svg {
 .length-chip__paper {
   display: inline-block;
   width: 16px;
-  border: 2px solid var(--ink);
+  border: 1.5px solid var(--ink);
   border-radius: 3px;
   background: var(--paper);
   flex: 0 0 auto;
@@ -1114,34 +1592,55 @@ svg {
 .length-chip__paper--medium { height: 24px; }
 .length-chip__paper--long { height: 30px; }
 
-/* Stickers mode: 64px action tiles & 56px recent thumbnails */
-.sticker-tool {
-  min-width: var(--target-large);
-  min-height: var(--target-large);
+/* --- Stickers Mode --- */
+
+.tray__row--stickers-idle,
+.tray__row--recents {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  gap: var(--studio-gap);
 }
 
-.sticker-tool .btn__face {
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px 6px;
-  font: 600 0.75rem/1 var(--font-display);
+.btn--add-sticker {
+  --fill-bg: var(--stickers);
+  flex: 1 1 0;
+  min-width: 112px;
 }
 
-.sticker-tool .icon {
-  width: 24px;
-  height: 24px;
+.btn--add-sticker .btn__face {
+  background: var(--stickers);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-3);
 }
 
+.btn--add-sticker:not(:disabled):active .btn__face {
+  background: var(--stickers);
+  filter: brightness(0.95);
+  transform: scale(0.98);
+}
+
+.tray__row--stickers-idle .btn--add-sticker:only-child,
+.tray__row--recents .btn--add-sticker:only-child {
+  flex: 0 1 240px;
+}
+
+/* Borderless white 56x56 recent sticker thumbnails */
 .recent-thumb {
   width: var(--target);
   height: var(--target);
   min-width: var(--target);
   min-height: var(--target);
+  flex: 0 0 var(--target);
 }
 
 .recent-thumb .btn__face {
-  padding: 6px;
+  padding: 5px;
   background: var(--paper);
+  border-radius: var(--radius-sm);
 }
 
 .recent-thumb img,
@@ -1151,11 +1650,29 @@ svg {
   object-fit: contain;
 }
 
-/* Stickers: Move sheet directional nudge pad */
+/* Selected stickers row: 5 equal 56px tool cells (Bigger / Smaller / Rotate / Flip / Delete) */
+.sticker-tool {
+  min-width: var(--target);
+  min-height: var(--studio-row-h);
+  height: var(--studio-row-h);
+}
+
+.sticker-tool .btn__face {
+  padding: 0 4px;
+  gap: 2px;
+  font: var(--type-tab);
+}
+
+.sticker-tool .icon {
+  width: 24px;
+  height: 24px;
+}
+
+/* Stickers Move sheet directional nudge pad */
 .nudge-pad {
   display: grid;
-  grid-template-columns: repeat(3, var(--target-large));
-  grid-template-rows: repeat(3, var(--target-large));
+  grid-template-columns: repeat(3, var(--target));
+  grid-template-rows: repeat(3, var(--target));
   gap: var(--space-2);
   justify-content: center;
   padding: var(--space-2) 0;
@@ -1167,22 +1684,76 @@ svg {
 .nudge-pad__right { grid-column: 3; grid-row: 2; }
 .nudge-pad__down { grid-column: 2; grid-row: 3; }
 
-/* Camera mode: segmented 1/2/3 selector & 80px circular shutter */
+/* --- Camera Mode --- */
+
+.filter-pill .btn__face,
+.filter-chip .btn__face {
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 3px;
+  gap: 2px;
+  font: 600 0.75rem/1.05 var(--font-display);
+  border-radius: var(--radius-md);
+}
+
+.filter-sample {
+  width: 32px;
+  height: 20px;
+  flex: 0 0 auto;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.filter-chip__sample {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  flex: 0 0 22px;
+  object-fit: cover;
+  image-rendering: pixelated;
+  background: var(--paper);
+}
+
+/* 72x72 circular raised sky-blue shutter hero button */
+.btn--shutter {
+  width: var(--studio-shutter);
+  height: var(--studio-shutter);
+  min-width: var(--studio-shutter);
+  min-height: var(--studio-shutter);
+}
+
+.btn--shutter .btn__face {
+  border-radius: 50%;
+  padding: 0;
+}
+
+.shutter-ring {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 3px solid var(--ink);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Segmented 1/2/3 shot selector inside Camera Effects sheet */
 .segmented {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: var(--studio-gap);
   min-height: var(--target);
-  padding: 3px;
-  background: var(--inset);
-  border: var(--stroke);
+  padding: 4px;
+  background: var(--tool-face);
+  border: 0;
   border-radius: var(--radius-md);
 }
 
 .segmented__btn {
-  min-width: 44px;
-  min-height: 46px;
-  padding: 0 10px;
+  min-width: var(--target);
+  min-height: calc(var(--target) - 8px);
+  padding: 0 12px;
   border: 2px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -1194,8 +1765,9 @@ svg {
 
 .segmented__btn[aria-pressed="true"],
 .segmented__btn[aria-selected="true"] {
-  background: var(--camera);
-  border-color: var(--ink);
+  background: var(--mode-accent);
+  border: var(--stroke-selected);
+  box-shadow: var(--shadow-selected);
 }
 
 .segmented__btn:disabled {
@@ -1203,76 +1775,19 @@ svg {
   cursor: not-allowed;
 }
 
-.btn--shutter {
-  width: 80px;
-  height: 80px;
-  min-width: 80px;
-  min-height: 80px;
-}
-
-.btn--shutter .btn__face {
-  border-radius: 50%;
-  padding: 0;
-  background: var(--camera);
-  --btn-edge: var(--camera-edge);
-}
-
-.shutter-ring {
-  width: 58px;
-  height: 58px;
-  border-radius: 50%;
-  border: 3px solid var(--ink);
-  background: var(--surface);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.btn--shutter[data-state="retake"] {
-  width: auto;
-  min-width: 136px;
-  height: 64px;
-  min-height: 64px;
-}
-
-.btn--shutter[data-state="retake"] .btn__face {
-  border-radius: var(--radius-pill);
-  padding: 0 var(--space-5);
-  background: var(--surface);
-  --btn-edge: #c9ac89;
-}
-
-/* Badges mode: 80x56 frame samples, big 24px input, presets, font samples */
-.frame-chip {
-  width: 80px;
-  min-width: 80px;
-  height: var(--target);
-  min-height: var(--target);
-}
-
-.frame-chip .btn__face {
-  padding: 4px;
-  background: var(--paper);
-  border-radius: var(--radius-sm);
-}
-
-.frame-chip svg,
-.frame-chip img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
+/* --- Badges Mode --- */
 
 .badge-input {
   width: 100%;
-  height: var(--target);
+  height: var(--studio-row-h);
+  min-height: var(--studio-row-h);
   padding: 0 var(--space-3);
   font: 600 1.5rem/1.2 var(--font-display);
   color: var(--ink);
   background: var(--paper);
-  border: var(--stroke);
+  border: var(--stroke-soft);
   border-radius: var(--radius-md);
-  box-shadow: inset 0 2px 4px rgb(48 41 57 / 10%);
+  box-shadow: none;
 }
 
 .badge-input::placeholder {
@@ -1287,18 +1802,81 @@ svg {
 }
 
 .badge-input--overflow {
-  border-color: var(--danger);
+  border: 2px solid var(--danger);
   background: var(--danger-soft);
+}
+
+.board[data-mode="badges"] .tray__left,
+.tray__left--badges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(var(--target), 1fr));
+  gap: var(--studio-gap);
+}
+
+.badge-tool .btn__face {
+  padding: 0 6px;
+  gap: 4px;
+}
+
+.badge-tool__preview {
+  width: 34px;
+  height: 26px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.badge-tool__preview svg,
+.badge-tool__preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .preset-chip .btn__face {
   padding: 0 14px;
   font: 600 1rem/1.1 var(--font-display);
+  border-radius: var(--radius-pill);
+}
+
+.rail--presets {
+  min-width: 0;
+}
+
+.btn--done {
+  flex: 0 0 auto;
+}
+
+/* White borderless frame art tile (in Badges & Stickers Frame pickers) */
+.frame-chip {
+  min-width: 72px;
+  min-height: var(--target);
+}
+
+.frame-chip .btn__face {
+  padding: 6px;
+  background: var(--paper);
+  border-radius: var(--radius-sm);
+  flex-direction: column;
+  gap: 4px;
+}
+
+.frame-chip svg,
+.frame-chip img {
+  width: 100%;
+  height: 44px;
+  object-fit: contain;
+}
+
+.frame-chip__name {
+  font: 600 0.75rem/1.15 var(--font-body);
+  color: var(--ink-muted);
 }
 
 .font-chip .btn__face {
   min-width: 68px;
-  padding: 0 12px;
+  padding: 0 14px;
 }
 
 .font-chip[data-font="fredoka"] .btn__face {
@@ -1325,61 +1903,108 @@ svg {
   font-weight: 400;
 }
 
-/* Play mode: 4 equal activity tabs */
+/* --- Play Mode --- */
+
 .play-tab .btn__face {
-  padding: 0 6px;
-  gap: 4px;
+  flex-direction: column;
+  justify-content: center;
+  padding: 4px 4px;
+  gap: 2px;
   font: var(--type-tab);
 }
 
-.play-tab .icon {
+.play-tab .icon,
+.play-tab svg {
   width: 24px;
   height: 24px;
 }
 
-/* --------------------------------------------------------------------------
-   10. Floating Action Row & PRINT Button (.action, .btn--print)
-   -------------------------------------------------------------------------- */
-
-.action {
-  position: relative;
-  z-index: var(--z-action);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-2) var(--gutter);
-  background: var(--surface);
+.btn--option .btn__face,
+.play-option .btn__face {
+  padding: 0 10px;
+  gap: 4px;
+  font: var(--type-tab);
+  border-radius: var(--radius-pill);
 }
 
+.tray__row--play-action .tray__left--play,
+.tray__left--play {
+  display: flex;
+  align-items: stretch;
+  gap: var(--studio-gap);
+  min-width: 0;
+}
+
+.tray__left--play .btn--option,
+.tray__left--play .play-option {
+  flex: 0 1 auto;
+}
+
+.tray__left--play .btn--shuffle {
+  flex: 1 1 auto;
+}
+
+.btn--shuffle .btn__face {
+  padding: 0 10px;
+  gap: 5px;
+  font: 600 1.05rem/1.1 var(--font-display);
+}
+
+/* --------------------------------------------------------------------------
+   10. Integrated PRINT Button (.btn--print)
+       Sits in the right slot of .tray__row--action at 56px x --studio-print-w.
+       Hero in Draw/Stickers/Camera/Badges; flat green (.btn--fill) in Play.
+   -------------------------------------------------------------------------- */
+
 .btn--print {
-  width: min(256px, 100%);
-  height: var(--target-large);
-  min-height: var(--target-large);
+  width: 100%;
+  height: var(--studio-row-h);
+  min-height: var(--studio-row-h);
 }
 
 .btn--print .btn__face {
   border-radius: var(--radius-pill);
-  padding: 0 var(--space-6);
-  gap: 10px;
-  font: var(--type-hero);
+  padding: 0 var(--space-3);
+  gap: 6px;
+  font: var(--studio-type-action);
+}
+
+.btn--print.btn--fill,
+.btn--print.btn--flat {
+  --fill-bg: var(--connected);
+}
+
+.btn--print.btn--fill .btn__face,
+.btn--print.btn--flat .btn__face {
   background: var(--connected);
-  --btn-edge: var(--connected-edge);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
 }
 
 .btn--print .icon,
 .btn--print svg {
-  width: var(--icon-large);
-  height: var(--icon-large);
+  width: var(--icon);
+  height: var(--icon);
   flex: 0 0 auto;
 }
 
-/* Cooldown state: clock + rounded seconds + 44px remaining-time arc */
+/* Cooldown state: flat --tool-face pill, NO 3D raised shadow */
 .btn--print[data-state="cooldown"] .btn__face {
+  background: var(--tool-face);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+  font: var(--type-button);
+  padding: 0 var(--space-3);
+  gap: 6px;
+}
+
+.btn--print[data-state="cooldown"]:not(:disabled):active .btn__face {
   background: var(--inset);
   color: var(--ink);
-  --btn-edge: #b39f89;
-  font: var(--type-button);
-  padding: 0 var(--space-4);
+  transform: scale(0.98);
+  box-shadow: none;
 }
 
 .cooldown-ring {
@@ -1420,38 +2045,48 @@ svg {
   color: var(--ink);
 }
 
-/* Zero tickets nap state (takes precedence over cooldown) */
+/* Zero tickets nap state: flat --warning pill, NO 3D raised shadow */
 .btn--print[data-state="nap"] .btn__face {
-  background: var(--badges);
+  background: var(--warning);
   color: var(--ink);
-  --btn-edge: var(--badges-edge);
+  border: 0;
+  box-shadow: none;
   font: var(--type-button);
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-3);
+  gap: 6px;
+}
+
+.btn--print[data-state="nap"]:not(:disabled):active .btn__face {
+  background: var(--warning);
+  color: var(--ink);
+  filter: brightness(0.95);
+  transform: scale(0.98);
+  box-shadow: none;
 }
 
 .nap-mascot {
   position: relative;
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
 }
 
 .nap-mascot img {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   object-fit: contain;
 }
 
 .nap-mascot__zzz {
   position: absolute;
-  top: -5px;
-  right: -8px;
-  font: 700 0.75rem/1 var(--font-display);
+  top: -4px;
+  right: -7px;
+  font: 700 0.7rem/1 var(--font-display);
   color: var(--ink);
 }
 
 /* --------------------------------------------------------------------------
-   11. Bottom Mode Tab Bar (.modes, .mode)
+   11. Quiet Single-Row Mode Bar (.modes — 68px high)
    -------------------------------------------------------------------------- */
 
 .modes {
@@ -1459,95 +2094,78 @@ svg {
   z-index: var(--z-chrome);
   display: grid;
   grid-template-columns: repeat(var(--mode-count, 5), minmax(56px, 1fr));
-  gap: var(--space-2);
-  padding: var(--space-3) var(--gutter);
-  background: var(--desk);
-  border-top: 1px solid var(--line);
+  gap: var(--studio-gap);
+  padding: var(--studio-pad) var(--gutter);
+  height: var(--studio-nav-h);
+  background: transparent;
+  border-top: 0;
   align-items: stretch;
 }
 
 .mode {
   min-width: var(--target);
-  min-height: 72px;
-  height: 72px;
+  min-height: var(--target);
+  height: var(--target);
   --tab-color: var(--draw);
-  --btn-edge: var(--draw-edge);
 }
 
-.mode[data-mode="draw"] {
+.mode[data-mode="draw"],
+.mode[data-mode="doodle"] {
   --tab-color: var(--draw);
-  --btn-edge: var(--draw-edge);
 }
 
 .mode[data-mode="stickers"] {
   --tab-color: var(--stickers);
-  --btn-edge: var(--stickers-edge);
 }
 
 .mode[data-mode="photobooth"],
 .mode[data-mode="camera"] {
   --tab-color: var(--camera);
-  --btn-edge: var(--camera-edge);
 }
 
 .mode[data-mode="badges"] {
   --tab-color: var(--badges);
-  --btn-edge: var(--badges-edge);
 }
 
-.mode[data-mode="play"] {
+.mode[data-mode="play"],
+.mode[data-mode="activities"] {
   --tab-color: var(--play);
-  --btn-edge: var(--play-edge);
 }
 
+/* Quiet inactive tab — NO bottom stripes, NO top pill bars */
 .mode .btn__face {
   flex-direction: column;
   justify-content: center;
-  gap: var(--space-1);
-  padding: 8px 4px 10px;
+  gap: 2px;
+  padding: 4px 2px;
   font: var(--type-tab);
-  background: var(--surface);
+  color: var(--ink-muted);
+  background: var(--quiet-face);
+  border: 0;
+  border-radius: var(--radius-md);
+  box-shadow: none;
   overflow: hidden;
   transition:
     transform var(--time-pop) var(--ease-pop),
     box-shadow var(--time-press) var(--ease-out),
-    background-color var(--time-press) var(--ease-out);
+    background-color var(--time-press) var(--ease-out),
+    color var(--time-press) var(--ease-out);
 }
 
-/* Inactive 6px bottom accent stripe inside base */
-.mode .btn__face::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 6px;
-  background: var(--tab-color);
-  transition: opacity var(--time-press) linear;
-}
-
-/* Active centered 20x4 top ink pill indicator */
-.mode .btn__face::before {
-  content: '';
-  position: absolute;
-  top: 4px;
-  left: 50%;
-  width: 20px;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--ink);
-  transform: translateX(-50%) scaleX(0);
-  opacity: 0;
-  transition:
-    transform var(--time-pop) var(--ease-pop),
-    opacity var(--time-press) linear;
+.mode__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon);
+  height: var(--icon);
+  flex: 0 0 var(--icon);
 }
 
 .mode .icon,
 .mode svg {
-  width: 32px;
-  height: 32px;
-  flex: 0 0 32px;
+  width: var(--icon);
+  height: var(--icon);
+  flex: 0 0 var(--icon);
 }
 
 .mode__label {
@@ -1557,27 +2175,25 @@ svg {
   white-space: nowrap;
 }
 
+/* Active tab: mode pastel fill + selected stroke, shadow, subtle lift */
 .mode[aria-current="page"] .btn__face {
   background: var(--tab-color);
-  transform: translateY(var(--lift));
-}
-
-.mode[aria-current="page"] .btn__face::before {
-  transform: translateX(-50%) scaleX(1);
-  opacity: 1;
-}
-
-.mode[aria-current="page"] .btn__face::after {
-  opacity: 0;
+  color: var(--ink);
+  border: var(--stroke-selected);
+  box-shadow: var(--shadow-selected);
+  transform: translateY(var(--lift-selected));
 }
 
 .mode[aria-current="page"]:not(:disabled):active .btn__face {
-  transform: translateY(calc(var(--lift) + 2px)) scale(0.98);
-  box-shadow: var(--shadow-pressed);
+  background: var(--tab-color);
+  color: var(--ink);
+  transform: translateY(0);
+  box-shadow: none;
 }
 
 /* --------------------------------------------------------------------------
-   12. Native Bottom Sheets (<dialog class="sheet">)
+   12. Calmer Native Bottom Sheets (<dialog class="sheet">)
+       32px top corners, --surface, --shadow-sheet, NO black top ink rim!
    -------------------------------------------------------------------------- */
 
 dialog.sheet {
@@ -1586,7 +2202,6 @@ dialog.sheet {
   margin: auto auto 0 auto;
   padding: 0;
   border: 0;
-  border-top: var(--stroke);
   width: min(var(--board-max), calc(100vw - var(--safe-left) - var(--safe-right)));
   max-width: var(--board-max);
   max-height: calc((100dvh - var(--safe-top) - var(--safe-bottom)) * 0.92);
@@ -1608,6 +2223,34 @@ dialog.sheet--parent {
   --mode-edge: var(--connected-edge);
 }
 
+dialog.sheet--picker[data-mode="draw"],
+dialog.sheet--picker[data-mode="doodle"] {
+  --mode-accent: var(--draw);
+  --mode-edge: var(--draw-edge);
+}
+
+dialog.sheet--picker[data-mode="stickers"] {
+  --mode-accent: var(--stickers);
+  --mode-edge: var(--stickers-edge);
+}
+
+dialog.sheet--picker[data-mode="camera"],
+dialog.sheet--picker[data-mode="photobooth"] {
+  --mode-accent: var(--camera);
+  --mode-edge: var(--camera-edge);
+}
+
+dialog.sheet--picker[data-mode="badges"] {
+  --mode-accent: var(--badges);
+  --mode-edge: var(--badges-edge);
+}
+
+dialog.sheet--picker[data-mode="play"],
+dialog.sheet--picker[data-mode="activities"] {
+  --mode-accent: var(--play);
+  --mode-edge: var(--play-edge);
+}
+
 dialog.sheet[open] {
   display: flex;
   flex-direction: column;
@@ -1625,7 +2268,7 @@ dialog.sheet::backdrop {
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-4) var(--space-3);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--stroke-soft);
   background: var(--surface);
 }
 
@@ -1646,10 +2289,11 @@ dialog.sheet::backdrop {
   border-radius: 6px;
 }
 
-.sheet__head-meta {
+.sheet__head-meta,
+.sheet__head-actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
   flex: 0 0 auto;
 }
 
@@ -1671,7 +2315,7 @@ dialog.sheet::backdrop {
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4) calc(var(--space-4) + var(--safe-bottom));
-  border-top: 1px solid var(--line);
+  border-top: var(--stroke-soft);
   background: var(--surface);
 }
 
@@ -1695,17 +2339,113 @@ dialog.sheet::backdrop {
   color: var(--ink-muted);
 }
 
+/* --- Compact Mode Picker Sheet (.sheet--picker) --- */
+
+.sheet--picker .sheet__body {
+  padding-bottom: calc(var(--space-4) + var(--safe-bottom));
+  gap: var(--space-4);
+}
+
+.picker-section,
+.picker-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--stroke-soft);
+}
+
+.picker-section:last-child,
+.picker-group:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.picker-section__label {
+  font: 600 0.875rem/1.2 var(--font-display);
+  color: var(--ink-muted);
+}
+
+.picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: var(--space-2);
+}
+
+.picker-grid--2,
+.picker-grid--fonts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.picker-grid--3,
+.picker-grid--frames {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.picker-grid--4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.picker-tile .btn__face {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: var(--space-2);
+}
+
+.picker-tile__art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  background: var(--paper);
+  border-radius: var(--radius-sm);
+  padding: 4px;
+}
+
+.picker-tile__label {
+  font: var(--type-tab);
+  text-align: center;
+}
+
+.picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.picker-option .btn__face {
+  justify-content: flex-start;
+  padding: 0 var(--space-4);
+  gap: var(--space-3);
+}
+
 /* --- Confirm & Print Feed Sheet (.sheet--preview) --- */
 
+/* Plain size pill — --tool-face, NO black border */
 .size-pill {
   display: inline-flex;
   align-items: center;
   padding: 5px 12px;
   border-radius: var(--radius-pill);
-  background: var(--inset);
-  border: var(--stroke);
+  background: var(--tool-face);
+  border: 0;
   font: var(--type-tab);
-  color: var(--ink);
+  color: var(--ink-muted);
   white-space: nowrap;
 }
 
@@ -1714,11 +2454,10 @@ dialog.sheet::backdrop {
   flex-direction: column;
   align-items: center;
   padding: var(--space-4);
-  background-color: var(--inset);
-  background-image: radial-gradient(circle, var(--line) 1.1px, transparent 1.25px);
-  background-size: 16px 16px;
+  background-color: var(--desk);
+  background-image: var(--desk-pattern);
   border-radius: var(--radius-md);
-  border: 1px solid var(--line);
+  border: var(--stroke-soft);
   overflow: auto;
 }
 
@@ -1745,18 +2484,31 @@ dialog.sheet::backdrop {
   max-width: none;
 }
 
+/* Quiet Back (56px) and Hero Print! / Save PNG (64px) in 1:2 footer */
 .sheet--preview .sheet__actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: center;
   gap: var(--space-3);
 }
 
-.sheet--preview .sheet__actions .btn--primary {
+.sheet--preview .sheet__actions .btn--hero,
+.sheet--preview .sheet__actions .btn--large {
   min-height: var(--target-large);
+  height: var(--target-large);
 }
 
 .sheet--preview .sheet__actions .btn--full-row {
   grid-column: 1 / -1;
+}
+
+/* Quiet 1:1 toggle in preview stays calm (subtle --tool-face when active) */
+.sheet--preview [data-action="toggle-zoom"]:not(.btn--tool)[aria-pressed="true"] .btn__face {
+  background: var(--tool-face);
+  color: var(--ink);
+  border: 0;
+  box-shadow: none;
+  transform: none;
 }
 
 /* Feeding animation & progress bar */
@@ -1806,7 +2558,7 @@ dialog.sheet::backdrop {
       var(--paper) 0 18px,
       #ece6dc 18px 22px
     );
-  border: var(--stroke);
+  border: var(--stroke-soft);
   border-bottom: 0;
   border-radius: 4px 4px 0 0;
   animation: paper-feed 1600ms linear infinite;
@@ -1815,8 +2567,8 @@ dialog.sheet::backdrop {
 .progress-track {
   width: 100%;
   height: 16px;
-  background: var(--inset);
-  border: var(--stroke);
+  background: var(--tool-face);
+  border: var(--stroke-soft);
   border-radius: var(--radius-pill);
   overflow: hidden;
 }
@@ -1849,15 +2601,11 @@ dialog.sheet::backdrop {
   height: 72px;
   border-radius: 50%;
   background: var(--connected);
-  border: var(--stroke);
+  border: var(--stroke-selected);
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow:
-    0 4px 0 -2px var(--connected-edge),
-    0 4px 0 var(--ink),
-    0 7px 8px rgb(73 42 20 / 13%),
-    inset 0 3px 0 rgb(255 255 255 / 35%);
+  box-shadow: var(--shadow-selected);
 }
 
 .preview-alert {
@@ -1866,14 +2614,14 @@ dialog.sheet::backdrop {
   gap: var(--space-3);
   padding: var(--space-3) var(--space-4);
   background: var(--warning);
-  border: var(--stroke);
+  border: var(--stroke-soft);
   border-radius: var(--radius-md);
   color: var(--ink);
 }
 
 .preview-alert--danger {
   background: var(--danger-soft);
-  border-color: var(--danger);
+  border: 1px solid var(--danger);
 }
 
 .preview-alert__body {
@@ -1887,7 +2635,7 @@ dialog.sheet::backdrop {
   font: var(--type-button);
 }
 
-/* Sleeping possum empty-tickets view */
+/* Sleeping possum empty-tickets & empty Sticker Box states */
 .nap-view,
 .empty-state {
   display: flex;
@@ -1938,9 +2686,9 @@ dialog.sheet::backdrop {
 .library-cats {
   flex: 0 0 auto;
   background: var(--surface);
-  padding: var(--space-2) var(--space-4) var(--space-3);
+  padding: var(--space-2) var(--space-4);
   margin: 0;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--stroke-soft);
 }
 
 .library-cat__icon {
@@ -1976,7 +2724,7 @@ dialog.sheet::backdrop {
 .sticker-tile .btn__face {
   flex-direction: column;
   justify-content: space-between;
-  gap: 2px;
+  gap: 3px;
   padding: 6px 6px 5px;
   background: var(--paper);
   border-radius: var(--radius-md);
@@ -2002,14 +2750,20 @@ dialog.sheet::backdrop {
   object-fit: contain;
 }
 
+/* Allow clean 2-line wrapping on sticker names (no ellipsis truncation) */
+.sheet--library .sticker-tile__name,
 .sticker-tile__name {
   flex: 0 0 auto;
-  font: 600 0.72rem/1.15 var(--font-body);
+  font: 600 0.75rem/1.15 var(--font-body);
   color: var(--ink-muted);
   max-width: 100%;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* --- Sticker Box Gallery Sheet (.sheet--box) --- */
@@ -2018,6 +2772,23 @@ dialog.sheet::backdrop {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-2);
+}
+
+.box-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-gap);
+}
+
+.box-tile__delete {
+  width: 100%;
+  min-height: var(--target);
+}
+
+.box-tile__delete:not(:disabled):active .btn__face {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .box-item {
@@ -2044,7 +2815,7 @@ dialog.sheet::backdrop {
 
 .box-item__meta {
   flex: 0 0 auto;
-  font: 600 0.72rem/1.25 var(--font-body);
+  font: 600 0.75rem/1.2 var(--font-body);
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2082,12 +2853,12 @@ dialog.sheet::backdrop {
   font: 700 1.875rem/1 var(--font-display);
   color: var(--ink);
   background: var(--paper);
-  border: var(--stroke);
+  border: var(--stroke-soft);
   border-radius: var(--radius-md);
 }
 
 .gate-input--error {
-  border-color: var(--danger);
+  border: 2px solid var(--danger);
   background: var(--danger-soft);
   animation: shake 260ms ease-in-out;
 }
@@ -2109,7 +2880,7 @@ dialog.sheet::backdrop {
   flex-direction: column;
   gap: var(--space-2);
   padding-bottom: var(--space-5);
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--stroke-soft);
 }
 
 .settings-group:last-child {
@@ -2133,6 +2904,26 @@ dialog.sheet::backdrop {
   gap: var(--space-2);
 }
 
+/* 3x2 grid for Off / 3 / 5 / 10 / 15 / 20 — two balanced rows, no orphan */
+.sheet--parent .chip-wrap--limits,
+.chip-wrap--limits {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.chip-wrap--grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.chip-wrap--grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
 .settings-row {
   display: flex;
   align-items: center;
@@ -2147,7 +2938,7 @@ dialog.sheet::backdrop {
   gap: 6px;
   padding: 6px 12px;
   border-radius: var(--radius-sm);
-  background: var(--inset);
+  background: var(--tool-face);
   font: var(--type-body);
 }
 
@@ -2164,37 +2955,37 @@ dialog.sheet::backdrop {
 
 .slider::-webkit-slider-runnable-track {
   height: 12px;
-  background: var(--inset);
-  border: var(--stroke);
+  background: var(--tool-face);
+  border: var(--stroke-soft);
   border-radius: var(--radius-pill);
 }
 
 .slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 32px;
-  height: 32px;
-  margin-top: -12px;
+  width: 30px;
+  height: 30px;
+  margin-top: -10px;
   border-radius: 50%;
   background: var(--accent);
-  border: var(--stroke);
-  box-shadow: 0 2px 0 var(--ink);
+  border: var(--stroke-selected);
+  box-shadow: var(--shadow-selected);
 }
 
 .slider::-moz-range-track {
   height: 12px;
-  background: var(--inset);
-  border: var(--stroke);
+  background: var(--tool-face);
+  border: var(--stroke-soft);
   border-radius: var(--radius-pill);
 }
 
 .slider::-moz-range-thumb {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   background: var(--accent);
-  border: var(--stroke);
-  box-shadow: 0 2px 0 var(--ink);
+  border: var(--stroke-selected);
+  box-shadow: var(--shadow-selected);
 }
 
 .slider-value {
@@ -2204,14 +2995,14 @@ dialog.sheet::backdrop {
   color: var(--ink);
 }
 
-/* Native select styled cleanly for printer model picker */
+/* Native select styled cleanly with --stroke-soft */
 .select-control {
   width: 100%;
   height: var(--target);
   padding: 0 var(--space-4);
   background: var(--paper);
   color: var(--ink);
-  border: var(--stroke);
+  border: var(--stroke-soft);
   border-radius: var(--radius-md);
   font: var(--type-body);
   cursor: pointer;
@@ -2255,24 +3046,25 @@ dialog.sheet::backdrop {
   height: 36px;
   border-radius: var(--radius-pill);
   background: var(--disabled);
-  border: var(--stroke);
+  border: var(--stroke-soft);
   transition: background-color 140ms var(--ease-out);
 }
 
 .switch__thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
+  top: 3px;
+  left: 3px;
   width: 28px;
   height: 28px;
   border-radius: 50%;
   background: var(--surface);
-  border: var(--stroke);
+  border: var(--stroke-selected);
   transition: transform 140ms var(--ease-out);
 }
 
 .switch[aria-checked="true"] .switch__track {
   background: var(--connected);
+  border-color: var(--connected-edge);
 }
 
 .switch[aria-checked="true"] .switch__thumb {
@@ -2290,8 +3082,8 @@ dialog.sheet::backdrop {
   grid-template-columns: auto minmax(0, 1fr);
   gap: 6px 12px;
   padding: var(--space-3);
-  background: var(--inset);
-  border: 1px solid var(--line);
+  background: var(--tool-face);
+  border: var(--stroke-soft);
   border-radius: var(--radius-sm);
   font: 600 0.875rem/1.4 var(--font-body);
 }
@@ -2319,7 +3111,6 @@ dialog.sheet.sheet--zoom {
   height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
   max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
   border-radius: 0;
-  border-top: 0;
 }
 
 .zoom-toolbar {
@@ -2338,9 +3129,8 @@ dialog.sheet.sheet--zoom {
   justify-content: center;
   align-items: flex-start;
   padding: var(--space-4);
-  background-color: var(--inset);
-  background-image: radial-gradient(circle, var(--line) 1.1px, transparent 1.25px);
-  background-size: 16px 16px;
+  background-color: var(--desk);
+  background-image: var(--desk-pattern);
 }
 
 .zoom-stage--fit {
@@ -2353,14 +3143,6 @@ dialog.sheet.sheet--zoom {
   cursor: grab;
 }
 
-/* --- Compact Tools Sheet & Status Sheet --- */
-
-.tools-sheet-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
 /* --------------------------------------------------------------------------
    13. Toast Notification (.toast)
    -------------------------------------------------------------------------- */
@@ -2368,7 +3150,7 @@ dialog.sheet.sheet--zoom {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--nav-h) + var(--space-3));
+  bottom: calc(var(--studio-nav-h) + var(--space-3));
   transform: translateX(-50%) translateY(8px);
   z-index: var(--z-toast);
   max-width: calc(100% - (var(--gutter) * 2));
@@ -2420,28 +3202,8 @@ dialog.sheet.sheet--zoom {
 }
 
 /* --------------------------------------------------------------------------
-   14. Keyframes
+   14. Keyframes (Functional Feedback Only — Zero Idle Pulse or Bounce)
    -------------------------------------------------------------------------- */
-
-@keyframes printer-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 4px 0 -2px var(--btn-edge),
-      0 4px 0 var(--ink),
-      0 7px 8px rgb(73 42 20 / 13%),
-      inset 0 3px 0 rgb(255 255 255 / 35%),
-      0 0 0 0 rgb(255 107 74 / 45%);
-  }
-  50% {
-    box-shadow:
-      0 4px 0 -2px var(--btn-edge),
-      0 4px 0 var(--ink),
-      0 7px 8px rgb(73 42 20 / 13%),
-      inset 0 3px 0 rgb(255 255 255 / 35%),
-      0 0 0 7px rgb(255 107 74 / 0%);
-  }
-}
 
 @keyframes spin {
   to {
@@ -2500,73 +3262,131 @@ dialog.sheet.sheet--zoom {
 }
 
 /* --------------------------------------------------------------------------
-   15. Responsive Height & Width Breakpoints + Software Keyboard Support
+   15. Responsive Width & Height Breakpoints + Software Keyboard Support
    -------------------------------------------------------------------------- */
 
-/* Short screens (< 740px): compact tray with internal vertical scroll */
-@media (max-height: 740px) {
-  .board,
-  .board[data-mode="photobooth"],
-  .board[data-mode="camera"] {
-    --tray-h: 128px;
+/* Narrow phones (< 360px): 8px gutters (tokens.css), 128px PRINT, icon printer */
+@media (max-width: 359px) {
+  .board {
+    --studio-print-w: 128px;
   }
 
-  .tray {
-    overflow-y: auto;
+  .topbar__row {
+    grid-template-columns: 36px 56px max-content 1fr repeat(3, 56px);
+  }
+
+  .topbar__row--unlimited {
+    grid-template-columns: 36px 56px 1fr repeat(3, 56px);
+  }
+
+  .topbar__row--no-mute,
+  .topbar__row--compact-mute {
+    grid-template-columns: 36px 56px max-content 1fr repeat(2, 56px);
+  }
+
+  .topbar__row--unlimited.topbar__row--no-mute,
+  .topbar__row--unlimited.topbar__row--compact-mute {
+    grid-template-columns: 36px 56px 1fr repeat(2, 56px);
+  }
+
+  /* Printer shows crisp icon + status glyph/dot in 56px */
+  .printer .printer__label,
+  .printer .btn__label {
+    display: none;
+  }
+
+  .printer .btn__face {
+    padding: 0 6px;
+    gap: 3px;
+  }
+
+  /* Stickers: show at most 2 recent stamps on narrow screens */
+  .recent-thumb--extra,
+  .recent-thumb ~ .recent-thumb ~ .recent-thumb {
+    display: none;
+  }
+
+  /* Badges: 3 x 56px + 2 x 2px = 172px left group beside 128px PRINT */
+  .board[data-mode="badges"] .tray__left,
+  .tray__left--badges {
+    gap: 2px;
+  }
+
+  /* Play: compact raised dice icon beside option pill */
+  .btn--shuffle {
+    flex: 0 0 var(--target);
+    width: var(--target);
+  }
+
+  .btn--shuffle .btn__label,
+  .btn--shuffle__label {
+    display: none;
+  }
+
+  .btn--shuffle .btn__face {
+    padding: 0;
+  }
+
+  .filter-pill .btn__face,
+  .filter-chip .btn__face {
+    padding: 3px 2px;
+    font-size: 0.72rem;
+  }
+
+  .mode .btn__face {
+    font-size: 0.75rem;
   }
 }
 
-/* Very short screens (< 600px, e.g., 320x568): single vertical workspace scroll */
-@media (max-height: 600px) {
+/* Ultra-narrow screens (< 312px): wrap mode tabs onto 2 rows, let tray grow */
+@media (max-width: 312px) {
+  .board {
+    grid-template-rows: var(--studio-header-h) minmax(0, 1fr) auto;
+  }
+
+  .workspace {
+    --tray-h: auto;
+  }
+
+  .tray__row {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(auto-fit, minmax(var(--target), 1fr));
+  }
+
+  .tray__row--action {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .modes {
+    height: auto;
+    grid-template-columns: repeat(3, minmax(56px, 1fr));
+    row-gap: var(--studio-gap);
+  }
+}
+
+/* Short heights: keep stage >= 236px by letting .workspace scroll vertically */
+@media (max-height: 540px) {
   .workspace {
     overflow-y: auto;
     overscroll-behavior-y: contain;
     grid-template-rows: minmax(236px, 1fr) auto;
   }
 
+  .workspace[data-tray="none"] {
+    grid-template-rows: minmax(236px, 1fr) 0px;
+  }
+
   .tray {
-    min-height: 192px;
-    overflow-y: visible;
+    min-height: var(--tray-h);
   }
 
-  .board[data-mode="photobooth"] .tray,
-  .board[data-mode="camera"] .tray {
-    min-height: 216px;
-  }
-}
-
-/* Ultra-short landscape (< 460px): collapse second header row into menu button */
-@media (max-height: 460px) {
-  .board {
-    --header-h: 64px;
-  }
-
-  .topbar {
-    justify-content: center;
-  }
-
-  .topbar__row--tools {
-    display: none;
-  }
-
-  .brand {
-    display: none;
-  }
-
-  .topbar__tools-toggle {
-    display: inline-flex;
-  }
-
-  .topbar__row:first-child {
-    grid-template-columns: var(--target) minmax(112px, 1fr) 84px;
-  }
-
-  .topbar__row--unlimited:first-child {
-    grid-template-columns: var(--target) minmax(112px, 1fr);
+  .camera-consent__mascot {
+    width: 80px;
+    height: 80px;
   }
 }
 
-/* Keyboard-open scroll fallback (also usable for large text sizes) */
+/* Keyboard-open scroll fallback (also usable for enlarged text sizes) */
 .viewport--keyboard,
 .viewport:has(.board--keyboard) {
   overflow-y: auto;
@@ -2576,7 +3396,7 @@ dialog.sheet.sheet--zoom {
   height: auto;
   min-height: 100%;
   overflow-y: auto;
-  grid-template-rows: var(--header-h) auto var(--action-h) var(--nav-h);
+  grid-template-rows: var(--studio-header-h) auto var(--studio-nav-h);
 }
 
 .board--keyboard .workspace {
@@ -2589,83 +3409,11 @@ dialog.sheet.sheet--zoom {
   overflow: visible;
 }
 
-/* Compact header helper class when JS toggles it explicitly */
-.board--compact-header {
-  --header-h: 64px;
-}
-
-.board--compact-header .topbar__row--tools,
-.board--compact-header .brand {
-  display: none;
-}
-
-.board--compact-header .topbar__tools-toggle {
-  display: inline-flex;
-}
-
-/* Narrow phones (< 360px): 8px gutters (in tokens.css), 4px mode gaps, compact brand */
-@media (max-width: 359px) {
-  .topbar__row:not(.topbar__row--tools) {
-    gap: 6px;
-    grid-template-columns: minmax(56px, 1fr) 112px 84px;
-  }
-
-  .topbar__row--unlimited:not(.topbar__row--tools) {
-    grid-template-columns: minmax(56px, 1fr) 112px;
-  }
-
-  .topbar__row--tools {
-    gap: 6px;
-    grid-template-columns: minmax(0, 1fr) var(--target) var(--target);
-  }
-
-  .brand {
-    justify-content: center;
-    padding: var(--space-1);
-  }
-
-  /* Keep accessible name in DOM while showing mascot alone when cramped */
-  .brand__name,
-  .brand [data-brand-name] {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .modes {
-    gap: var(--space-1);
-  }
-
-  .mode .btn__face {
-    padding: 8px 2px 10px;
-    font-size: 0.75rem;
-  }
-}
-
-/* Ultra-narrow screens (< 312px): wrap mode tabs onto 2 rows, +80px nav height */
-@media (max-width: 312px) {
-  .board {
-    --nav-h: 176px;
-  }
-
-  .modes {
-    grid-template-columns: repeat(3, minmax(56px, 1fr));
-    row-gap: var(--space-2);
-    align-content: center;
-  }
-}
-
 /* --------------------------------------------------------------------------
    16. Reduced Motion Overrides
    -------------------------------------------------------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .printer[data-state="disconnected"] .btn__face,
   .printer__spinner,
   .camera-countdown__num,
   .camera-flash--active,
@@ -2681,11 +3429,11 @@ dialog.sheet.sheet--zoom {
 
   .btn__face,
   .mode .btn__face,
-  .mode .btn__face::before,
-  .mode .btn__face::after,
   .toast,
   .switch__track,
-  .switch__thumb {
+  .switch__thumb,
+  .hold-ring__track,
+  .hold-ring__progress {
     transition: none;
   }
 }

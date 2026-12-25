@@ -211,6 +211,49 @@ const ICON_PATHS = Object.freeze({
     '<path d="M4.5 7h15"/>' +
     '<path d="M4.5 12h15"/>' +
     '<path d="M4.5 17h15"/>',
+
+  more:
+    '<circle cx="5.5" cy="12" r="1.6" fill="currentColor" stroke="none"/>' +
+    '<circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/>' +
+    '<circle cx="18.5" cy="12" r="1.6" fill="currentColor" stroke="none"/>',
+
+  'chevron-down':
+    '<path d="M5.5 9L12 15.5 18.5 9"/>',
+
+  sliders:
+    '<path d="M4 7h4M12 7h8"/>' +
+    '<circle cx="10" cy="7" r="2"/>' +
+    '<path d="M4 12h10M18 12h2"/>' +
+    '<circle cx="16" cy="12" r="2"/>' +
+    '<path d="M4 17h3M11 17h9"/>' +
+    '<circle cx="9" cy="17" r="2"/>',
+
+  'arrow-up':
+    '<path d="M12 19V5"/>' +
+    '<path d="M6.5 10.5L12 5l5.5 5.5"/>',
+
+  'arrow-down':
+    '<path d="M12 5v14"/>' +
+    '<path d="M6.5 13.5L12 19l5.5-5.5"/>',
+
+  'arrow-left':
+    '<path d="M19 12H5"/>' +
+    '<path d="M10.5 6.5L5 12l5.5 5.5"/>',
+
+  'arrow-right':
+    '<path d="M5 12h14"/>' +
+    '<path d="M13.5 6.5L19 12l-5.5 5.5"/>',
+
+  image:
+    '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>' +
+    '<circle cx="8.5" cy="9.5" r="1.4" fill="currentColor" stroke="none"/>' +
+    '<path d="M4.5 17l4.8-4.8 3.2 3.2 2.5-2.5 4.5 4.1"/>',
+
+  font:
+    '<path d="M3 18L7 6l4 12"/>' +
+    '<path d="M4.5 14h5"/>' +
+    '<path d="M15 11.4c.7-.8 1.8-1.4 3-1.4 1.7 0 2.8 1 2.8 2.6V18"/>' +
+    '<path d="M20.8 14.3h-3.2c-1.5 0-2.6.8-2.6 1.85S16.1 18 17.6 18c1.3 0 2.4-.6 3.2-1.6"/>',
 });
 
 /**

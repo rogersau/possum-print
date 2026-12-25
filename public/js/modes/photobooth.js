@@ -1,15 +1,17 @@
 /**
- * Photo Booth / Camera Mode for Possum Print
+ * Photo Booth / Camera Mode for Possum Print (v2)
  *
- * Implements Astra's Camera / Photo Booth spec:
- * - Explicit user consent card (never auto-starts camera without user tap)
- * - Local photo upload fallback (<input type="file" accept="image/*">) works everywhere
- * - Real-time thermal-filtered viewfinder (~16fps) using applyLensTwist + ditherToImageData
- * - Filter rail (Atkinson, Comic Ink, Halftone, Woodcut + slim brightness slider)
- * - Twists & Strip rail (Mirror, Big Head, 1/2/3 shot strip selector, Border cycler)
- * - 80px shutter row (Flip Camera, circular Shutter / Retake, Upload Photo)
- * - 3-2-1 countdown with tick sound, 80ms reduced-motion-safe flash veil, multi-shot
- *   mini previews, Cancel button, and strict MediaStream cleanup on unmount / tab hide
+ * Implements Astra's v2 state-driven Camera / Photo Booth spec:
+ * - State A (Before consent): 0px tray (`setTrayState('none')`), centered consent card
+ *   over white paper with 112px possum, "Ready for a photo?", flat sky-blue Start Camera,
+ *   and quiet Pick Photo (no filters, no shutter, no disabled PRINT).
+ * - State B (Live viewfinder): 144px 2-row tray (`setTrayState('live')`):
+ *     Row 1 (`.tray__row--four`): 4 filter sample pills (Atkinson, Comic Ink, Halftone, Woodcut)
+ *     Row 2 (`.tray__row--live`): Flip camera | 72px raised circular Shutter hero | Effects sheet
+ * - State C (Countdown): locked tray choices, large 3-2-1 overlay + 80ms reduced-motion-safe
+ *   flash veil + captured mini thumbnails for 2-3 shot strips + quiet Cancel button.
+ * - State D (Completed strip / imported photo): stops camera tracks immediately, 68px 1-row tray
+ *   (`setTrayState('one')`, `setPrintHero(true)`) with Retake / Replace + Effects + PRINT.
  */
 
 import { getFrameById, drawFrameOnCanvas } from '../content/frames.js';
@@ -25,27 +27,18 @@ const FILTERS = Object.freeze([
   { id: 'threshold', label: 'Woodcut' },
 ]);
 
-const BORDER_IDS = Object.freeze([
-  'none',
-  'stars',
-  'possum-ears',
-  'dino-chomp',
-  'ribbon',
-  'cloud',
-  'caution',
+const BORDER_OPTIONS = Object.freeze([
+  { id: 'none', label: 'None' },
+  { id: 'stars', label: 'Stars' },
+  { id: 'possum-ears', label: 'Possum Ears' },
+  { id: 'dino-chomp', label: 'Dino Chomp' },
+  { id: 'ribbon', label: 'Ribbon' },
+  { id: 'cloud', label: 'Cloud' },
+  { id: 'caution', label: 'Caution' },
 ]);
 
-const BORDER_SHORT_LABELS = Object.freeze({
-  none: 'Border',
-  stars: 'Stars',
-  'possum-ears': 'Possum',
-  'dino-chomp': 'Dino',
-  ribbon: 'Ribbon',
-  cloud: 'Cloud',
-  caution: 'Caution',
-});
-
 const SEPARATOR_PX = 8;
+const CONSENT_PAPER_HEIGHT_PX = 440;
 const LIVE_FRAME_INTERVAL_MS = 60; // ~16.6 fps keeps Android devices cool & responsive
 const COUNTDOWN_STEP_MS = 1000;
 const INTER_SHOT_PAUSE_MS = 500;
@@ -68,6 +61,53 @@ function hasCameraApi() {
 }
 
 /**
+ * Tiny 32x20 B&W thermal sample SVG thumbnails for the 4 photo filter pills
+ * so filter choices never rely on reading alone.
+ */
+function filterSampleSvg(filterId) {
+  let inner = '';
+  switch (filterId) {
+    case 'atkinson':
+      inner =
+        '<rect x="1" y="1" width="30" height="18" rx="4" fill="#fff" stroke="#302939" stroke-width="1.6"/>' +
+        '<circle cx="7" cy="6" r="1.1" fill="#000"/><circle cx="11" cy="5.5" r="1" fill="#000"/>' +
+        '<circle cx="9" cy="9" r="1.2" fill="#000"/><circle cx="6.5" cy="12.5" r="1.1" fill="#000"/>' +
+        '<circle cx="12.5" cy="11" r="1" fill="#000"/><circle cx="10" cy="14.5" r="1.2" fill="#000"/>' +
+        '<circle cx="16" cy="7.5" r="1.1" fill="#000"/><circle cx="15.5" cy="12" r="1" fill="#000"/>' +
+        '<circle cx="20" cy="9.5" r="0.9" fill="#000"/><circle cx="19" cy="14" r="0.9" fill="#000"/>' +
+        '<circle cx="24" cy="11.5" r="0.8" fill="#000"/>';
+      break;
+    case 'comic':
+      inner =
+        '<rect x="1" y="1" width="30" height="18" rx="4" fill="#fff" stroke="#302939" stroke-width="1.6"/>' +
+        '<circle cx="16" cy="10" r="6" fill="#fff" stroke="#000" stroke-width="2"/>' +
+        '<circle cx="13.8" cy="8.8" r="1" fill="#000"/><circle cx="18.2" cy="8.8" r="1" fill="#000"/>' +
+        '<path d="M13.3 11.8Q16 14 18.7 11.8" fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round"/>';
+      break;
+    case 'halftone':
+      inner =
+        '<rect x="1" y="1" width="30" height="18" rx="4" fill="#fff" stroke="#302939" stroke-width="1.6"/>' +
+        '<circle cx="7.5" cy="6.5" r="2.1" fill="#000"/><circle cx="7.5" cy="13.5" r="2.1" fill="#000"/>' +
+        '<circle cx="14" cy="6.5" r="1.6" fill="#000"/><circle cx="14" cy="13.5" r="1.6" fill="#000"/>' +
+        '<circle cx="20" cy="6.5" r="1.2" fill="#000"/><circle cx="20" cy="13.5" r="1.2" fill="#000"/>' +
+        '<circle cx="25.5" cy="6.5" r="0.8" fill="#000"/><circle cx="25.5" cy="13.5" r="0.8" fill="#000"/>';
+      break;
+    case 'threshold':
+    default:
+      inner =
+        '<rect x="1" y="1" width="30" height="18" rx="4" fill="#fff" stroke="#302939" stroke-width="1.6"/>' +
+        '<path d="M5 1.8H17V18.2H5A3.2 3.2 0 0 1 1.8 15V5A3.2 3.2 0 0 1 5 1.8Z" fill="#000"/>' +
+        '<circle cx="17" cy="10" r="4.2" fill="#fff"/>' +
+        '<path d="M17 5.8A4.2 4.2 0 0 1 17 14.2Z" fill="#000"/>';
+      break;
+  }
+  return (
+    `<svg class="filter-sample" viewBox="0 0 32 20" width="32" height="20" ` +
+    `style="width:32px;height:20px;flex:0 0 auto;pointer-events:none;" aria-hidden="true" focusable="false">${inner}</svg>`
+  );
+}
+
+/**
  * Center-crop any image/video/canvas source onto an opaque white target canvas.
  */
 function drawCenterCropped(source, targetCanvas) {
@@ -75,10 +115,10 @@ function drawCenterCropped(source, targetCanvas) {
   const th = targetCanvas.height;
   const sw = source.videoWidth || source.naturalWidth || source.width || tw;
   const sh = source.videoHeight || source.naturalHeight || source.height || th;
-  const ctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+  const cctx = targetCanvas.getContext('2d', { willReadFrequently: true });
 
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, tw, th);
+  cctx.fillStyle = '#ffffff';
+  cctx.fillRect(0, 0, tw, th);
 
   if (sw <= 0 || sh <= 0) return;
 
@@ -97,14 +137,14 @@ function drawCenterCropped(source, targetCanvas) {
     sy = (sh - sHeight) / 2;
   }
 
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(source, sx, sy, sWidth, sHeight, 0, 0, tw, th);
+  cctx.imageSmoothingEnabled = true;
+  cctx.imageSmoothingQuality = 'high';
+  cctx.drawImage(source, sx, sy, sWidth, sHeight, 0, 0, tw, th);
 }
 
 /**
  * Downscale a loaded image/video frame into a compact in-memory canvas
- * so multi-shot raw frames can be re-filtered cleanly without high RAM usage.
+ * so captured or imported raw frames can be re-filtered cleanly without high RAM usage.
  */
 function snapshotRawSource(source) {
   const sw = source.videoWidth || source.naturalWidth || source.width || T02_WIDTH_PX;
@@ -137,6 +177,11 @@ export function createPhotoboothMode(ctx) {
     canvasEl,
     overlayEl,
     trayEl,
+    printBtn,
+    setTrayState,
+    setPrintHero,
+    openPickerSheet,
+    closePickerSheet,
     getSettings,
     onStateChange,
     onToast,
@@ -148,13 +193,14 @@ export function createPhotoboothMode(ctx) {
   let woodcutBrightness = 0; // -60..+60
   let mirror = false;
   let bigHead = false;
-  let shotCount = 1; // 1 | 2 | 3
+  let shotCount = 1; // 1 | 2 | 3 (camera capture strip length)
   let borderId = 'none';
   let facingMode = 'user'; // 'user' | 'environment'
 
-  // Captured / uploaded shot storage (kept purely in memory)
+  // Captured / imported shot storage (kept purely in memory unless explicitly saved)
   // Each entry: { rawCanvas: HTMLCanvasElement, fromFrontCam: boolean }
   let rawShots = [];
+  let sourceKind = 'none'; // 'none' | 'camera' | 'import'
   let completedStripCanvas = null;
 
   // Live session & async lifecycle state
@@ -166,6 +212,7 @@ export function createPhotoboothMode(ctx) {
   let videoEl = null;
   let previewRafId = 0;
   let lastFrameTime = 0;
+  let effectsSheetOpen = false;
 
   // Countdown capture sequence state
   let isCapturing = false;
@@ -174,14 +221,17 @@ export function createPhotoboothMode(ctx) {
   let flashTimerId = 0;
   let currentShotIndex = 0;
   let countdownNumber = 0;
-  let sequenceThumbs = []; // dithered shot canvases captured so far in current sequence
+  let sequenceThumbs = [];
+
+  // Track currently rendered tray UI mode so in-place updates preserve focus!
+  let renderedTrayMode = null; // 'none' | 'live' | 'complete-camera' | 'complete-import'
 
   // Reusable scratch canvas for live center-crop
   const cropCanvas = document.createElement('canvas');
   cropCanvas.width = T02_WIDTH_PX;
   cropCanvas.height = T02_WIDTH_PX;
 
-  // Hidden file input for local gallery photo uploads
+  // Hidden file input for local gallery photo imports
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
   fileInput.accept = 'image/*';
@@ -195,6 +245,12 @@ export function createPhotoboothMode(ctx) {
     const settings = getSettings?.() || {};
     const maxMm = Number(settings.maxLengthMm) || 100;
     return Math.max(240, mmToPx(maxMm));
+  }
+
+  function getEffectiveShotCount() {
+    if (sourceKind === 'import') return 1;
+    if (sourceKind === 'camera' && rawShots.length > 0) return rawShots.length;
+    return shotCount;
   }
 
   function getStripMetrics(count = shotCount) {
@@ -225,17 +281,27 @@ export function createPhotoboothMode(ctx) {
     cctx.fillRect(0, 0, canvasEl.width, canvasEl.height);
   }
 
-  // --- Thermal Processing Pipeline (shared by live viewfinder AND capture!) ---
+  function detachPrintBtn() {
+    if (printBtn && trayEl && trayEl.contains(printBtn)) {
+      printBtn.remove();
+    }
+  }
 
-  function processShotToImageData(rawSource, shotH, fromFrontCam) {
+  // --- Thermal Processing Pipeline (shared by live viewfinder AND capture/import!) ---
+
+  function processShotToImageData(rawSource, shotH, fromFrontCam, allowMirror) {
     if (cropCanvas.width !== T02_WIDTH_PX || cropCanvas.height !== shotH) {
       cropCanvas.width = T02_WIDTH_PX;
       cropCanvas.height = shotH;
     }
     drawCenterCropped(rawSource, cropCanvas);
 
-    // Front selfie camera naturally mirrors; Mirror toggle flips either camera or uploads visibly
-    const effectiveMirror = fromFrontCam ? !mirror : mirror;
+    // Front selfie camera naturally mirrors; Mirror toggle flips camera capture visibly
+    // Imported photos hide capture-only Mirror toggle so they never mirror unexpectedly
+    const effectiveMirror = allowMirror
+      ? (fromFrontCam ? !mirror : mirror)
+      : false;
+
     const twisted = applyLensTwist(cropCanvas, {
       mirror: effectiveMirror,
       bigHead,
@@ -251,8 +317,8 @@ export function createPhotoboothMode(ctx) {
     });
   }
 
-  function processShotToCanvas(rawSource, shotH, fromFrontCam) {
-    const imageData = processShotToImageData(rawSource, shotH, fromFrontCam);
+  function processShotToCanvas(rawSource, shotH, fromFrontCam, allowMirror) {
+    const imageData = processShotToImageData(rawSource, shotH, fromFrontCam, allowMirror);
     const out = document.createElement('canvas');
     out.width = imageData.width;
     out.height = imageData.height;
@@ -262,12 +328,18 @@ export function createPhotoboothMode(ctx) {
   }
 
   function assembleCompletedStrip() {
-    if (rawShots.length < shotCount) {
+    if (sourceKind === 'none' || rawShots.length === 0) {
+      completedStripCanvas = null;
+      return null;
+    }
+    const count = getEffectiveShotCount();
+    if (rawShots.length < count) {
       completedStripCanvas = null;
       return null;
     }
 
-    const { shotH, totalH } = getStripMetrics(shotCount);
+    const allowMirror = sourceKind !== 'import';
+    const { shotH, totalH } = getStripMetrics(count);
     const strip = document.createElement('canvas');
     strip.width = T02_WIDTH_PX;
     strip.height = totalH;
@@ -276,9 +348,14 @@ export function createPhotoboothMode(ctx) {
     sctx.fillStyle = '#ffffff';
     sctx.fillRect(0, 0, T02_WIDTH_PX, totalH);
 
-    for (let i = 0; i < shotCount; i++) {
+    for (let i = 0; i < count; i++) {
       const entry = rawShots[i];
-      const ditheredShot = processShotToCanvas(entry.rawCanvas, shotH, entry.fromFrontCam);
+      const ditheredShot = processShotToCanvas(
+        entry.rawCanvas,
+        shotH,
+        entry.fromFrontCam,
+        allowMirror
+      );
       const y = i * (shotH + SEPARATOR_PX);
       sctx.drawImage(ditheredShot, 0, y);
     }
@@ -373,7 +450,7 @@ export function createPhotoboothMode(ctx) {
     const { shotH } = getStripMetrics(shotCount);
     resizePaper(shotH);
 
-    const imageData = processShotToImageData(videoEl, shotH, facingMode === 'user');
+    const imageData = processShotToImageData(videoEl, shotH, facingMode === 'user', true);
     const cctx = canvasEl.getContext('2d');
     if (!cctx) return;
 
@@ -389,22 +466,21 @@ export function createPhotoboothMode(ctx) {
     if (!mounted) return;
     if (!hasCameraApi()) {
       cameraState = 'unsupported';
-      cameraErrorText = 'No camera detected on this browser — choose a photo instead!';
-      renderOverlay();
-      renderTray();
+      cameraErrorText = 'No camera detected on this browser — pick a photo instead!';
+      renderAll();
       return;
     }
 
     stopCameraStream();
+    cancelCountdownTimers();
     completedStripCanvas = null;
     rawShots = [];
+    sourceKind = 'none';
     cameraState = 'starting';
     cameraErrorText = '';
     const reqId = ++streamRequestId;
 
-    renderOverlay();
-    renderTray();
-    onStateChange?.();
+    renderAll();
 
     const constraints = {
       video: {
@@ -470,9 +546,7 @@ export function createPhotoboothMode(ctx) {
 
     const { shotH } = getStripMetrics(shotCount);
     clearCanvasWhite(shotH);
-    renderOverlay();
-    renderTray();
-    onStateChange?.();
+    renderAll();
 
     previewRafId = requestAnimationFrame(renderLiveFrame);
   }
@@ -485,19 +559,17 @@ export function createPhotoboothMode(ctx) {
       cameraErrorText = 'Camera permission was blocked. You can still pick any photo from your device!';
     } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
       cameraState = 'unsupported';
-      cameraErrorText = 'No camera found on this device. Choose a photo from your gallery!';
+      cameraErrorText = 'No camera found on this device. Pick a photo from your gallery!';
     } else {
       cameraState = 'denied';
-      cameraErrorText = 'Could not start the camera right now. Try choosing a photo instead!';
+      cameraErrorText = 'Could not start the camera right now. Try picking a photo instead!';
     }
     playError();
     onToast?.(cameraErrorText);
-    renderOverlay();
-    renderTray();
-    onStateChange?.();
+    renderAll();
   }
 
-  // --- Countdown Capture Sequence ---
+  // --- Countdown Capture Sequence (State C) ---
 
   function triggerFlashVeil() {
     if (prefersReducedMotion() || !overlayEl) return;
@@ -511,26 +583,22 @@ export function createPhotoboothMode(ctx) {
   }
 
   function beginCaptureSequence() {
-    if (!mounted || isCapturing) return;
+    if (!mounted || isCapturing || cameraState !== 'live' || !videoEl) return;
 
-    // If live camera isn't active:
-    if (cameraState !== 'live' || !videoEl) {
-      if (rawShots.length > 0 && rawShots.length < shotCount) {
-        // Upload-only multi-shot flow: open picker for next photo
-        playPop();
-        fileInput.click();
-      }
-      return;
+    if (effectsSheetOpen) {
+      closePickerSheet?.();
+      effectsSheetOpen = false;
     }
 
     isCapturing = true;
     completedStripCanvas = null;
     rawShots = [];
+    sourceKind = 'none';
     sequenceThumbs = [];
     currentShotIndex = 0;
     const runId = ++captureRunId;
 
-    renderTray();
+    syncLiveTrayControls();
     onStateChange?.();
 
     runNextShotCountdown(runId);
@@ -565,7 +633,7 @@ export function createPhotoboothMode(ctx) {
       const { shotH } = getStripMetrics(shotCount);
       const rawSnapshot = snapshotRawSource(videoEl);
       const fromFrontCam = facingMode === 'user';
-      const ditheredShot = processShotToCanvas(rawSnapshot, shotH, fromFrontCam);
+      const ditheredShot = processShotToCanvas(rawSnapshot, shotH, fromFrontCam, true);
 
       rawShots.push({ rawCanvas: rawSnapshot, fromFrontCam });
       sequenceThumbs.push(ditheredShot);
@@ -587,11 +655,10 @@ export function createPhotoboothMode(ctx) {
       isCapturing = false;
       countdownNumber = 0;
       sequenceThumbs = [];
+      sourceKind = 'camera';
       stopCameraStream();
       paintCompletedStrip();
-      renderOverlay();
-      renderTray();
-      onStateChange?.();
+      renderAll();
       onToast?.(shotCount > 1 ? `All ${shotCount} shots ready!` : 'Photo ready to print!');
     };
 
@@ -601,11 +668,10 @@ export function createPhotoboothMode(ctx) {
   function cancelCaptureSequence(message = 'Photo cancelled') {
     cancelCountdownTimers();
     rawShots = [];
+    sourceKind = 'none';
     completedStripCanvas = null;
     if (mounted) {
-      renderOverlay();
-      renderTray();
-      onStateChange?.();
+      renderAll();
       if (message) onToast?.(message);
     }
   }
@@ -614,20 +680,18 @@ export function createPhotoboothMode(ctx) {
     playPop();
     cancelCountdownTimers();
     rawShots = [];
+    sourceKind = 'none';
     completedStripCanvas = null;
 
     if (hasCameraApi() && cameraState !== 'denied' && cameraState !== 'unsupported') {
       startCamera();
     } else {
-      const { shotH } = getStripMetrics(shotCount);
-      clearCanvasWhite(shotH);
-      renderOverlay();
-      renderTray();
-      onStateChange?.();
+      clearCanvasWhite(Math.min(CONSENT_PAPER_HEIGHT_PX, getMaxHeightPx()));
+      renderAll();
     }
   }
 
-  // --- Local Photo Upload Fallback ---
+  // --- Local Photo Import Fallback ---
 
   function handleFileSelected(e) {
     const file = e.target.files?.[0];
@@ -648,42 +712,23 @@ export function createPhotoboothMode(ctx) {
       URL.revokeObjectURL(url);
       if (!mounted) return;
 
+      if (effectsSheetOpen) {
+        closePickerSheet?.();
+        effectsSheetOpen = false;
+      }
+
       cancelCountdownTimers();
+      stopCameraStream();
+
       const rawCanvas = snapshotRawSource(img);
+      rawShots = [{ rawCanvas, fromFrontCam: false }];
+      sourceKind = 'import';
+      completedStripCanvas = null;
 
-      // If a strip was already complete, start fresh with this uploaded photo
-      if (completedStripCanvas || rawShots.length >= shotCount) {
-        rawShots = [];
-        completedStripCanvas = null;
-      }
-
-      rawShots.push({ rawCanvas, fromFrontCam: false });
       playShutter();
-
-      if (rawShots.length >= shotCount) {
-        stopCameraStream();
-        paintCompletedStrip();
-        renderOverlay();
-        renderTray();
-        onStateChange?.();
-        onToast?.(shotCount > 1 ? `All ${shotCount} photos ready!` : 'Photo loaded — try the filters!');
-      } else {
-        // Multi-shot strip partially filled via upload
-        const { shotH } = getStripMetrics(shotCount);
-        const previewShot = processShotToCanvas(rawCanvas, shotH, false);
-        sequenceThumbs = rawShots.map((entry) =>
-          processShotToCanvas(entry.rawCanvas, shotH, entry.fromFrontCam)
-        );
-        if (cameraState !== 'live') {
-          resizePaper(shotH);
-          const cctx = canvasEl.getContext('2d');
-          cctx?.drawImage(previewShot, 0, 0);
-        }
-        renderOverlay();
-        renderTray();
-        onStateChange?.();
-        onToast?.(`Photo ${rawShots.length} of ${shotCount} added!`);
-      }
+      paintCompletedStrip();
+      renderAll();
+      onToast?.('Photo ready — tap Effects to try filters!');
     };
 
     img.onerror = () => {
@@ -698,33 +743,303 @@ export function createPhotoboothMode(ctx) {
 
   fileInput.addEventListener('change', handleFileSelected);
 
-  // --- Helper: Re-render after filter / twist / border / length edits ---
+  // --- Helper: Re-render after filter / twist / border / brightness edits ---
 
   function refreshAfterOptionChange() {
-    if (completedStripCanvas && rawShots.length >= shotCount) {
+    if (completedStripCanvas && rawShots.length > 0) {
       paintCompletedStrip();
-    } else if (rawShots.length > 0 && rawShots.length < shotCount) {
-      const { shotH } = getStripMetrics(shotCount);
-      sequenceThumbs = rawShots.map((entry) =>
-        processShotToCanvas(entry.rawCanvas, shotH, entry.fromFrontCam)
-      );
-      if (cameraState !== 'live') {
-        resizePaper(shotH);
-        const cctx = canvasEl.getContext('2d');
-        const latest = sequenceThumbs[sequenceThumbs.length - 1];
-        if (cctx && latest) cctx.drawImage(latest, 0, 0);
-      }
-      renderOverlay();
     } else if (cameraState === 'live') {
-      // Force immediate live frame redraw
+      // Force immediate live viewfinder redraw
       lastFrameTime = 0;
     } else {
-      const { shotH } = getStripMetrics(shotCount);
-      clearCanvasWhite(shotH);
+      clearCanvasWhite(Math.min(CONSENT_PAPER_HEIGHT_PX, getMaxHeightPx()));
     }
   }
 
-  // --- Stage Overlay Rendering (Consent Card, Multi-Shot Mini Previews & Countdown) ---
+  // --- Photo Effects Bottom Sheet (shared across Live State B & Completed State D) ---
+
+  function openEffectsSheet() {
+    if (!mounted || isCapturing || typeof openPickerSheet !== 'function') return;
+    playPop();
+
+    const isCompleted = Boolean(completedStripCanvas);
+    const isImport = isCompleted && sourceKind === 'import';
+    effectsSheetOpen = true;
+
+    openPickerSheet({
+      title: 'Photo Effects',
+      renderBody(bodyEl, close) {
+        bodyEl.innerHTML = '';
+
+        let brightnessGroup = null;
+        let filterButtons = [];
+
+        // 1. Filters section (in State D where Row 1 filter pills are hidden)
+        if (isCompleted) {
+          const filterGroup = document.createElement('div');
+          filterGroup.className = 'picker-section';
+
+          const label = document.createElement('div');
+          label.className = 'picker-section__label';
+          label.textContent = 'Filter';
+          filterGroup.appendChild(label);
+
+          const wrap = document.createElement('div');
+          wrap.className = 'picker-row';
+          wrap.setAttribute('role', 'group');
+          wrap.setAttribute('aria-label', 'Photo filter');
+
+          filterButtons = FILTERS.map((f) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn--tool chip';
+            btn.dataset.action = 'set-filter';
+            btn.dataset.filter = f.id;
+            btn.setAttribute('aria-pressed', String(filterMode === f.id));
+            btn.innerHTML =
+              `<span class="btn__face">` +
+                `${filterSampleSvg(f.id)}` +
+                `<span>${f.label}</span>` +
+              `</span>`;
+            btn.addEventListener('click', () => {
+              playPop();
+              filterMode = f.id;
+              for (const fb of filterButtons) {
+                fb.setAttribute('aria-pressed', String(fb.dataset.filter === filterMode));
+              }
+              if (brightnessGroup) {
+                brightnessGroup.hidden = filterMode !== 'threshold';
+              }
+              refreshAfterOptionChange();
+            });
+            wrap.appendChild(btn);
+            return btn;
+          });
+
+          filterGroup.appendChild(wrap);
+          bodyEl.appendChild(filterGroup);
+        }
+
+        // 2. Woodcut Brightness slider (shown whenever Woodcut filter is active)
+        brightnessGroup = document.createElement('div');
+        brightnessGroup.className = 'picker-section';
+        brightnessGroup.hidden = filterMode !== 'threshold';
+
+        const brightLabel = document.createElement('label');
+        brightLabel.className = 'picker-section__label';
+        brightLabel.htmlFor = 'photobooth-woodcut-brightness';
+        brightLabel.textContent = 'Woodcut Brightness';
+
+        const sliderRow = document.createElement('div');
+        sliderRow.className = 'tray__row--slider';
+
+        const slider = document.createElement('input');
+        slider.id = 'photobooth-woodcut-brightness';
+        slider.type = 'range';
+        slider.className = 'slider';
+        slider.min = '-60';
+        slider.max = '60';
+        slider.step = '5';
+        slider.value = String(woodcutBrightness);
+        slider.setAttribute('aria-label', 'Woodcut brightness');
+
+        const valEl = document.createElement('span');
+        valEl.className = 'slider-value';
+        valEl.textContent = woodcutBrightness > 0 ? `+${woodcutBrightness}` : String(woodcutBrightness);
+
+        slider.addEventListener('input', () => {
+          woodcutBrightness = Number(slider.value) || 0;
+          valEl.textContent = woodcutBrightness > 0 ? `+${woodcutBrightness}` : String(woodcutBrightness);
+          refreshAfterOptionChange();
+        });
+
+        sliderRow.append(slider, valEl);
+        brightnessGroup.append(brightLabel, sliderRow);
+        bodyEl.appendChild(brightnessGroup);
+
+        // 3. Fun Twists: Mirror (camera only!) + Big Head
+        const twistGroup = document.createElement('div');
+        twistGroup.className = 'picker-section';
+
+        const twistLabel = document.createElement('div');
+        twistLabel.className = 'picker-section__label';
+        twistLabel.textContent = isImport ? 'Lens Twist' : 'Fun Twists';
+        twistGroup.appendChild(twistLabel);
+
+        const twistWrap = document.createElement('div');
+        twistWrap.className = 'picker-row';
+        twistWrap.setAttribute('role', 'group');
+        twistWrap.setAttribute('aria-label', 'Photo twists');
+
+        if (!isImport) {
+          const mirrorBtn = document.createElement('button');
+          mirrorBtn.type = 'button';
+          mirrorBtn.className = 'btn btn--tool chip';
+          mirrorBtn.dataset.action = 'toggle-mirror';
+          mirrorBtn.setAttribute('aria-pressed', String(mirror));
+          mirrorBtn.innerHTML =
+            `<span class="btn__face">` +
+              `<span class="chip__check" aria-hidden="true">${icon('check', 18)}</span>` +
+              `<span>Mirror</span>` +
+            `</span>`;
+          mirrorBtn.addEventListener('click', () => {
+            playPop();
+            mirror = !mirror;
+            mirrorBtn.setAttribute('aria-pressed', String(mirror));
+            refreshAfterOptionChange();
+          });
+          twistWrap.appendChild(mirrorBtn);
+        }
+
+        const bigHeadBtn = document.createElement('button');
+        bigHeadBtn.type = 'button';
+        bigHeadBtn.className = 'btn btn--tool chip';
+        bigHeadBtn.dataset.action = 'toggle-big-head';
+        bigHeadBtn.setAttribute('aria-pressed', String(bigHead));
+        bigHeadBtn.innerHTML =
+          `<span class="btn__face">` +
+            `<span class="chip__check" aria-hidden="true">${icon('check', 18)}</span>` +
+            `<span>Big Head</span>` +
+          `</span>`;
+        bigHeadBtn.addEventListener('click', () => {
+          playPop();
+          bigHead = !bigHead;
+          bigHeadBtn.setAttribute('aria-pressed', String(bigHead));
+          refreshAfterOptionChange();
+        });
+        twistWrap.appendChild(bigHeadBtn);
+
+        twistGroup.appendChild(twistWrap);
+        bodyEl.appendChild(twistGroup);
+
+        // 4. Strip Length (1 / 2 / 3 shots) — live camera capture setting only!
+        if (!isCompleted && !isImport) {
+          const stripGroup = document.createElement('div');
+          stripGroup.className = 'picker-section';
+
+          const stripLabel = document.createElement('div');
+          stripLabel.className = 'picker-section__label';
+          stripLabel.textContent = 'Strip';
+          stripGroup.appendChild(stripLabel);
+
+          const seg = document.createElement('div');
+          seg.className = 'segmented';
+          seg.setAttribute('role', 'group');
+          seg.setAttribute('aria-label', 'Number of shots');
+
+          const segBtns = [1, 2, 3].map((count) => {
+            const sBtn = document.createElement('button');
+            sBtn.type = 'button';
+            sBtn.className = 'segmented__btn';
+            sBtn.dataset.action = 'set-shots';
+            sBtn.dataset.shots = String(count);
+            sBtn.setAttribute('aria-pressed', String(shotCount === count));
+            sBtn.setAttribute('aria-label', count === 1 ? '1 shot' : `${count}-shot strip`);
+            sBtn.textContent = String(count);
+            sBtn.addEventListener('click', () => {
+              if (shotCount === count) return;
+              playPop();
+              shotCount = count;
+              for (const b of segBtns) {
+                b.setAttribute('aria-pressed', String(Number(b.dataset.shots) === shotCount));
+              }
+              syncLiveTrayControls();
+              refreshAfterOptionChange();
+            });
+            seg.appendChild(sBtn);
+            return sBtn;
+          });
+
+          stripGroup.appendChild(seg);
+          bodyEl.appendChild(stripGroup);
+        }
+
+        // 5. Border Frame Selector
+        const borderGroup = document.createElement('div');
+        borderGroup.className = 'picker-section';
+
+        const borderLabel = document.createElement('div');
+        borderLabel.className = 'picker-section__label';
+        borderLabel.textContent = 'Border';
+        borderGroup.appendChild(borderLabel);
+
+        const borderWrap = document.createElement('div');
+        borderWrap.className = 'picker-row';
+        borderWrap.setAttribute('role', 'group');
+        borderWrap.setAttribute('aria-label', 'Photo border');
+
+        const borderBtns = BORDER_OPTIONS.map((opt) => {
+          const frameDef = getFrameById(opt.id);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn--tool chip';
+          btn.dataset.action = 'select-border';
+          btn.dataset.border = opt.id;
+          btn.setAttribute('aria-pressed', String(borderId === opt.id));
+          btn.setAttribute('aria-label', frameDef?.name || opt.label);
+          btn.innerHTML =
+            `<span class="btn__face">` +
+              `<span class="chip__check" aria-hidden="true">${icon('check', 18)}</span>` +
+              `<span>${opt.label}</span>` +
+            `</span>`;
+          btn.addEventListener('click', () => {
+            playPop();
+            borderId = opt.id;
+            for (const b of borderBtns) {
+              b.setAttribute('aria-pressed', String(b.dataset.border === borderId));
+            }
+            refreshAfterOptionChange();
+          });
+          borderWrap.appendChild(btn);
+          return btn;
+        });
+
+        borderGroup.appendChild(borderWrap);
+        bodyEl.appendChild(borderGroup);
+
+        // 6. Pick Photo (or Start Camera when viewing an imported photo)
+        const sourceGroup = document.createElement('div');
+        sourceGroup.className = 'picker-section';
+
+        if (!isImport) {
+          const pickBtn = document.createElement('button');
+          pickBtn.type = 'button';
+          pickBtn.className = 'btn btn--full';
+          pickBtn.dataset.action = 'upload-photo';
+          pickBtn.innerHTML =
+            `<span class="btn__face">${icon('image', 22)}<span>Pick Photo from Device</span></span>`;
+          pickBtn.addEventListener('click', () => {
+            playPop();
+            close();
+            fileInput.click();
+          });
+          sourceGroup.appendChild(pickBtn);
+        } else if (hasCameraApi() && cameraState !== 'unsupported') {
+          const camBtn = document.createElement('button');
+          camBtn.type = 'button';
+          camBtn.className = 'btn btn--full';
+          camBtn.dataset.action = 'start-camera';
+          camBtn.innerHTML =
+            `<span class="btn__face">${icon('camera', 22)}<span>Switch to Camera</span></span>`;
+          camBtn.addEventListener('click', () => {
+            playPop();
+            close();
+            startCamera();
+          });
+          sourceGroup.appendChild(camBtn);
+        }
+
+        if (sourceGroup.childElementCount > 0) {
+          bodyEl.appendChild(sourceGroup);
+        }
+      },
+      onClose() {
+        effectsSheetOpen = false;
+      },
+    });
+  }
+
+  // --- Stage Overlay Rendering (State A Consent Card & State C Countdown) ---
 
   function buildMiniPreviewsBar(thumbs, totalSlots) {
     const bar = document.createElement('div');
@@ -764,7 +1079,7 @@ export function createPhotoboothMode(ctx) {
     if (!overlayEl || !mounted) return;
     overlayEl.innerHTML = '';
 
-    // 1. Active countdown sequence overlay (3, 2, 1 + Shot X of Y + mini previews + Cancel)
+    // State C: Active countdown overlay (3, 2, 1 + Shot X of Y + mini previews + quiet Cancel)
     if (isCapturing) {
       const cd = document.createElement('div');
       cd.className = 'camera-countdown';
@@ -788,7 +1103,7 @@ export function createPhotoboothMode(ctx) {
 
       const cancelBtn = document.createElement('button');
       cancelBtn.type = 'button';
-      cancelBtn.className = 'btn btn--danger-soft';
+      cancelBtn.className = 'btn';
       cancelBtn.dataset.action = 'cancel-capture';
       cancelBtn.innerHTML = `<span class="btn__face">${icon('close', 22)}<span>Cancel</span></span>`;
       cancelBtn.addEventListener('click', () => {
@@ -801,78 +1116,12 @@ export function createPhotoboothMode(ctx) {
       return;
     }
 
-    // 2. Completed strip shown on canvas -> keep overlay completely clear!
-    if (completedStripCanvas) {
+    // State D (Completed strip / import) or State B (Live viewfinder) -> keep overlay clear!
+    if (completedStripCanvas || cameraState === 'live') {
       return;
     }
 
-    // 3. Multi-shot partial upload progress (when building 2-3 shot strip via gallery uploads)
-    if (rawShots.length > 0 && rawShots.length < shotCount) {
-      const partialWrap = document.createElement('div');
-      partialWrap.style.cssText =
-        'position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;' +
-        'justify-content:space-between;padding:10px;pointer-events:none;';
-
-      const topGroup = document.createElement('div');
-      topGroup.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:6px;';
-      topGroup.appendChild(buildMiniPreviewsBar(sequenceThumbs, shotCount));
-
-      const pill = document.createElement('div');
-      pill.className = 'camera-countdown__shot';
-      pill.textContent = `Shot ${rawShots.length + 1} of ${shotCount}!`;
-      topGroup.appendChild(pill);
-      partialWrap.appendChild(topGroup);
-
-      if (cameraState !== 'live') {
-        const actions = document.createElement('div');
-        actions.style.cssText = 'display:flex;flex-wrap:wrap;justify-content:center;gap:8px;pointer-events:auto;';
-
-        const nextUploadBtn = document.createElement('button');
-        nextUploadBtn.type = 'button';
-        nextUploadBtn.className = 'btn btn--accent';
-        nextUploadBtn.innerHTML =
-          `<span class="btn__face">${icon('upload', 22)}<span>Add Photo ${rawShots.length + 1}</span></span>`;
-        nextUploadBtn.addEventListener('click', () => {
-          playPop();
-          fileInput.click();
-        });
-        actions.appendChild(nextUploadBtn);
-
-        if (hasCameraApi() && cameraState !== 'denied' && cameraState !== 'unsupported') {
-          const camBtn = document.createElement('button');
-          camBtn.type = 'button';
-          camBtn.className = 'btn';
-          camBtn.innerHTML = `<span class="btn__face">${icon('camera', 22)}<span>Camera</span></span>`;
-          camBtn.addEventListener('click', () => {
-            playPop();
-            startCamera();
-          });
-          actions.appendChild(camBtn);
-        }
-
-        const clearBtn = document.createElement('button');
-        clearBtn.type = 'button';
-        clearBtn.className = 'btn btn--danger-soft';
-        clearBtn.innerHTML = `<span class="btn__face">${icon('close', 22)}<span>Clear</span></span>`;
-        clearBtn.addEventListener('click', () => {
-          playPop();
-          cancelCaptureSequence('');
-        });
-        actions.appendChild(clearBtn);
-
-        partialWrap.appendChild(actions);
-      }
-
-      overlayEl.appendChild(partialWrap);
-      return;
-    }
-
-    // 4. Live camera viewfinder running cleanly -> no overlay obstruction!
-    if (cameraState === 'live') {
-      return;
-    }
-
-    // 5. Camera Consent / Fallback Card (initial idle, starting, denied, or unsupported)
+    // State A: Centered Consent Card over clean white .paper
     const consent = document.createElement('div');
     consent.className = 'camera-consent';
 
@@ -880,29 +1129,37 @@ export function createPhotoboothMode(ctx) {
     mascot.className = 'camera-consent__mascot';
     mascot.src = './assets/icons/mascot.svg';
     mascot.alt = '';
-    mascot.width = 72;
-    mascot.height = 72;
+    mascot.width = 112;
+    mascot.height = 112;
+    consent.appendChild(mascot);
 
-    const text = document.createElement('p');
-    text.className = 'camera-consent__text';
+    const heading = document.createElement('h2');
+    heading.className = 'camera-consent__title';
+    heading.textContent = cameraState === 'starting' ? 'Starting camera…' : 'Ready for a photo?';
+    consent.appendChild(heading);
 
-    if (cameraState === 'starting') {
-      text.textContent = 'Starting camera…';
-    } else if (cameraErrorText) {
-      text.textContent = cameraErrorText;
-    } else if (!hasCameraApi()) {
-      text.textContent = 'Choose a photo from your device to print in thermal style!';
-    } else {
-      text.textContent = 'Start your camera for a live thermal photo booth, or pick a photo!';
+    const cameraBlockedOrUnavailable =
+      cameraState === 'denied' || cameraState === 'unsupported' || !hasCameraApi();
+
+    if (cameraBlockedOrUnavailable) {
+      const note = document.createElement('p');
+      note.className = 'camera-consent__text';
+      note.setAttribute('role', 'status');
+      note.textContent =
+        cameraErrorText ||
+        'No camera found on this device — pick any photo to print!';
+      consent.appendChild(note);
     }
 
     const actions = document.createElement('div');
     actions.className = 'camera-consent__actions';
 
-    if (hasCameraApi() && cameraState !== 'unsupported') {
+    const canAttemptCamera = hasCameraApi() && cameraState !== 'unsupported';
+
+    const buildStartBtn = (isPrimary) => {
       const startBtn = document.createElement('button');
       startBtn.type = 'button';
-      startBtn.className = 'btn btn--accent';
+      startBtn.className = isPrimary ? 'btn btn--fill btn--camera-start' : 'btn';
       startBtn.dataset.action = 'start-camera';
       startBtn.disabled = cameraState === 'starting';
       const label =
@@ -911,285 +1168,267 @@ export function createPhotoboothMode(ctx) {
           : cameraState === 'denied'
             ? 'Try Camera'
             : 'Start Camera';
-      startBtn.innerHTML = `<span class="btn__face">${icon('camera', 26)}<span>${label}</span></span>`;
+      startBtn.innerHTML = `<span class="btn__face">${icon('camera', 24)}<span>${label}</span></span>`;
       startBtn.addEventListener('click', () => {
         playPop();
         startCamera();
       });
-      actions.appendChild(startBtn);
+      return startBtn;
+    };
+
+    const buildPickBtn = (isPrimary) => {
+      const pickBtn = document.createElement('button');
+      pickBtn.type = 'button';
+      pickBtn.className = isPrimary ? 'btn btn--fill btn--camera-start' : 'btn';
+      pickBtn.dataset.action = 'choose-photo';
+      pickBtn.innerHTML = `<span class="btn__face">${icon('image', 24)}<span>Pick Photo</span></span>`;
+      pickBtn.addEventListener('click', () => {
+        playPop();
+        fileInput.click();
+      });
+      return pickBtn;
+    };
+
+    if (cameraBlockedOrUnavailable) {
+      // Keep Pick Photo front-and-center when permission is denied or camera unavailable
+      actions.appendChild(buildPickBtn(true));
+      if (canAttemptCamera) {
+        actions.appendChild(buildStartBtn(false));
+      }
+    } else {
+      actions.appendChild(buildStartBtn(true));
+      actions.appendChild(buildPickBtn(false));
     }
 
-    const chooseBtn = document.createElement('button');
-    chooseBtn.type = 'button';
-    chooseBtn.className = hasCameraApi() && cameraState !== 'unsupported' ? 'btn' : 'btn btn--accent';
-    chooseBtn.dataset.action = 'choose-photo';
-    chooseBtn.disabled = cameraState === 'starting';
-    chooseBtn.innerHTML = `<span class="btn__face">${icon('upload', 26)}<span>Choose Photo</span></span>`;
-    chooseBtn.addEventListener('click', () => {
-      playPop();
-      fileInput.click();
-    });
-    actions.appendChild(chooseBtn);
-
-    consent.append(mascot, text, actions);
+    consent.appendChild(actions);
     overlayEl.appendChild(consent);
   }
 
-  // --- Tool Tray Rendering (3 Rows + Conditional Woodcut Brightness Slider) ---
+  // --- State-Driven Tray Rendering ---
+
+  function syncLiveTrayControls() {
+    if (!trayEl || renderedTrayMode !== 'live') return;
+    const locked = isCapturing;
+
+    trayEl.querySelectorAll('[data-action="set-filter"]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(btn.dataset.filter === filterMode));
+      btn.disabled = locked;
+    });
+
+    const flipBtn = trayEl.querySelector('[data-action="flip-camera"]');
+    if (flipBtn) {
+      flipBtn.disabled = locked;
+      flipBtn.setAttribute(
+        'aria-label',
+        facingMode === 'user' ? 'Flip to back camera' : 'Flip to front camera'
+      );
+    }
+
+    const shutterBtn = trayEl.querySelector('[data-action="shutter"]');
+    if (shutterBtn) {
+      shutterBtn.disabled = locked;
+      shutterBtn.setAttribute(
+        'aria-label',
+        shotCount > 1 ? `Take ${shotCount}-shot strip` : 'Take photo'
+      );
+    }
+
+    const effectsBtn = trayEl.querySelector('[data-action="photo-effects"]');
+    if (effectsBtn) {
+      effectsBtn.disabled = locked;
+    }
+  }
 
   function renderTray() {
     if (!trayEl || !mounted) return;
-    trayEl.innerHTML = '';
 
-    const locked = isCapturing || cameraState === 'starting';
-    const hasCompletedStrip = Boolean(completedStripCanvas);
-
-    // --- Row 1: Filter Rail ---
-    const filterRow = document.createElement('div');
-    filterRow.className = 'tray__row rail';
-    filterRow.setAttribute('role', 'group');
-    filterRow.setAttribute('aria-label', 'Photo filters');
-
-    for (const f of FILTERS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn chip';
-      btn.dataset.action = 'set-filter';
-      btn.dataset.filter = f.id;
-      btn.disabled = locked;
-      btn.setAttribute('aria-pressed', String(filterMode === f.id));
-      btn.innerHTML =
-        `<span class="btn__face">` +
-          `<span class="chip__check" aria-hidden="true">${icon('check', 18)}</span>` +
-          `<span>${f.label}</span>` +
-        `</span>`;
-      btn.addEventListener('click', () => {
-        if (locked) return;
-        playPop();
-        filterMode = f.id;
-        refreshAfterOptionChange();
-        renderTray();
-      });
-      filterRow.appendChild(btn);
-    }
-    trayEl.appendChild(filterRow);
-
-    // --- Optional Slim Brightness Slider Row when Woodcut is active ---
-    if (filterMode === 'threshold') {
-      const sliderRow = document.createElement('div');
-      sliderRow.className = 'tray__row tray__row--slider';
-
-      const labelEl = document.createElement('label');
-      labelEl.htmlFor = 'photobooth-woodcut-brightness';
-      labelEl.textContent = 'Ink';
-      labelEl.style.font = 'var(--type-tab)';
-
-      const slider = document.createElement('input');
-      slider.id = 'photobooth-woodcut-brightness';
-      slider.type = 'range';
-      slider.className = 'slider';
-      slider.min = '-60';
-      slider.max = '60';
-      slider.step = '5';
-      slider.value = String(woodcutBrightness);
-      slider.disabled = locked;
-      slider.setAttribute('aria-label', 'Woodcut brightness');
-
-      const valEl = document.createElement('span');
-      valEl.className = 'slider-value';
-      valEl.textContent = woodcutBrightness > 0 ? `+${woodcutBrightness}` : String(woodcutBrightness);
-
-      slider.addEventListener('input', () => {
-        woodcutBrightness = Number(slider.value) || 0;
-        valEl.textContent = woodcutBrightness > 0 ? `+${woodcutBrightness}` : String(woodcutBrightness);
-        refreshAfterOptionChange();
-      });
-
-      sliderRow.append(labelEl, slider, valEl);
-      trayEl.appendChild(sliderRow);
+    // Determine target state: 'none' | 'live' | 'complete-camera' | 'complete-import'
+    let targetMode = 'none';
+    if (completedStripCanvas) {
+      targetMode = sourceKind === 'import' ? 'complete-import' : 'complete-camera';
+    } else if (cameraState === 'live') {
+      targetMode = 'live';
     }
 
-    // --- Row 2: Twists, Strip Count (1/2/3), and Border Cycler ---
-    const twistRow = document.createElement('div');
-    twistRow.className = 'tray__row rail';
-    twistRow.setAttribute('role', 'group');
-    twistRow.setAttribute('aria-label', 'Photo twists and strip options');
+    // If staying in live mode, update controls in-place so focus is never disturbed
+    if (targetMode === 'live' && renderedTrayMode === 'live') {
+      setTrayState?.('live');
+      syncLiveTrayControls();
+      return;
+    }
 
-    // Mirror toggle
-    const mirrorBtn = document.createElement('button');
-    mirrorBtn.type = 'button';
-    mirrorBtn.className = 'btn chip';
-    mirrorBtn.dataset.action = 'toggle-mirror';
-    mirrorBtn.disabled = locked;
-    mirrorBtn.setAttribute('aria-pressed', String(mirror));
-    mirrorBtn.innerHTML =
-      `<span class="btn__face">` +
-        `<span class="chip__check" aria-hidden="true">${icon('check', 18)}</span>` +
-        `<span>Mirror</span>` +
-      `</span>`;
-    mirrorBtn.addEventListener('click', () => {
-      if (locked) return;
-      playPop();
-      mirror = !mirror;
-      refreshAfterOptionChange();
-      renderTray();
-    });
-    twistRow.appendChild(mirrorBtn);
-
-    // Big Head toggle
-    const bigHeadBtn = document.createElement('button');
-    bigHeadBtn.type = 'button';
-    bigHeadBtn.className = 'btn chip';
-    bigHeadBtn.dataset.action = 'toggle-big-head';
-    bigHeadBtn.disabled = locked;
-    bigHeadBtn.setAttribute('aria-pressed', String(bigHead));
-    bigHeadBtn.innerHTML =
-      `<span class="btn__face">` +
-        `<span class="chip__check" aria-hidden="true">${icon('check', 18)}</span>` +
-        `<span>Big Head</span>` +
-      `</span>`;
-    bigHeadBtn.addEventListener('click', () => {
-      if (locked) return;
-      playPop();
-      bigHead = !bigHead;
-      refreshAfterOptionChange();
-      renderTray();
-    });
-    twistRow.appendChild(bigHeadBtn);
-
-    // Segmented 1 / 2 / 3 Shot Strip Selector
-    const seg = document.createElement('div');
-    seg.className = 'segmented';
-    seg.setAttribute('role', 'group');
-    seg.setAttribute('aria-label', 'Number of shots');
-
-    for (const count of [1, 2, 3]) {
-      const sBtn = document.createElement('button');
-      sBtn.type = 'button';
-      sBtn.className = 'segmented__btn';
-      sBtn.dataset.action = 'set-shots';
-      sBtn.dataset.shots = String(count);
-      sBtn.disabled = locked;
-      sBtn.setAttribute('aria-pressed', String(shotCount === count));
-      sBtn.setAttribute('aria-label', count === 1 ? '1 shot' : `${count}-shot strip`);
-      sBtn.textContent = String(count);
-      sBtn.addEventListener('click', () => {
-        if (locked || shotCount === count) return;
-        playPop();
-        shotCount = count;
-
-        if (rawShots.length >= shotCount) {
-          paintCompletedStrip();
-        } else {
-          completedStripCanvas = null;
-          if (rawShots.length > 0) {
-            const { shotH } = getStripMetrics(shotCount);
-            sequenceThumbs = rawShots.map((entry) =>
-              processShotToCanvas(entry.rawCanvas, shotH, entry.fromFrontCam)
-            );
-          } else {
-            refreshAfterOptionChange();
-          }
+    // If staying in the same completed state, keep DOM stable (preserves opener focus!)
+    if (
+      (targetMode === 'complete-camera' || targetMode === 'complete-import') &&
+      renderedTrayMode === targetMode
+    ) {
+      setTrayState?.('one');
+      setPrintHero?.(true);
+      if (printBtn) {
+        printBtn.hidden = false;
+        const actionRow = trayEl.querySelector('.tray__row--action');
+        if (actionRow && printBtn.parentNode !== actionRow) {
+          actionRow.appendChild(printBtn);
         }
-        renderOverlay();
-        renderTray();
-        onStateChange?.();
-      });
-      seg.appendChild(sBtn);
+      }
+      return;
     }
-    twistRow.appendChild(seg);
 
-    // Border Frame Cycler
-    const borderBtn = document.createElement('button');
-    borderBtn.type = 'button';
-    borderBtn.className = 'btn chip';
-    borderBtn.dataset.action = 'cycle-border';
-    borderBtn.disabled = locked;
-    borderBtn.setAttribute('aria-pressed', String(borderId !== 'none'));
-    const frameDef = getFrameById(borderId);
-    borderBtn.setAttribute('aria-label', `Photo border: ${frameDef.name}. Tap to change.`);
-    borderBtn.innerHTML =
-      `<span class="btn__face">` +
-        `${icon('frame', 22)}` +
-        `<span>${BORDER_SHORT_LABELS[borderId] || 'Border'}</span>` +
-      `</span>`;
-    borderBtn.addEventListener('click', () => {
-      if (locked) return;
-      playPop();
-      const idx = BORDER_IDS.indexOf(borderId);
-      borderId = BORDER_IDS[(idx + 1) % BORDER_IDS.length];
-      refreshAfterOptionChange();
-      renderTray();
-    });
-    twistRow.appendChild(borderBtn);
+    // State A: Before consent -> 0px empty tray, no PRINT, no dead buttons
+    if (targetMode === 'none') {
+      detachPrintBtn();
+      trayEl.innerHTML = '';
+      renderedTrayMode = 'none';
+      setTrayState?.('none');
+      return;
+    }
 
-    trayEl.appendChild(twistRow);
+    // State B / C: Live Camera Viewfinder -> 144px 2-row tray
+    if (targetMode === 'live') {
+      detachPrintBtn();
+      trayEl.innerHTML = '';
+      renderedTrayMode = 'live';
+      setTrayState?.('live');
 
-    // --- Row 3: 80px Shutter Row (Flip Camera | Giant Shutter / Retake | Upload Photo) ---
-    const shutterRow = document.createElement('div');
-    shutterRow.className = 'tray__row tray__row--shutter';
+      const locked = isCapturing;
 
-    // Left: Flip Camera
-    const flipBtn = document.createElement('button');
-    flipBtn.type = 'button';
-    flipBtn.className = 'btn';
-    flipBtn.dataset.action = 'flip-camera';
-    flipBtn.disabled = locked || cameraState !== 'live';
-    flipBtn.setAttribute(
-      'aria-label',
-      facingMode === 'user' ? 'Flip to back camera' : 'Flip to front camera'
-    );
-    flipBtn.innerHTML =
-      `<span class="btn__face">${icon('camera-flip', 26)}<span class="btn__label">Flip</span></span>`;
-    flipBtn.addEventListener('click', () => {
-      if (locked || cameraState !== 'live') return;
-      playPop();
-      facingMode = facingMode === 'user' ? 'environment' : 'user';
-      startCamera();
-    });
+      // Row 1: 4 equal filter sample pills
+      const filterRow = document.createElement('div');
+      filterRow.className = 'tray__row tray__row--four';
+      filterRow.setAttribute('role', 'group');
+      filterRow.setAttribute('aria-label', 'Photo filters');
 
-    // Center: Giant 80px circular Shutter button (or Retake once strip is complete!)
-    const shutterBtn = document.createElement('button');
-    shutterBtn.type = 'button';
-    shutterBtn.className = 'btn btn--shutter';
+      for (const f of FILTERS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn--tool filter-chip';
+        btn.dataset.action = 'set-filter';
+        btn.dataset.filter = f.id;
+        btn.disabled = locked;
+        btn.setAttribute('aria-pressed', String(filterMode === f.id));
+        btn.innerHTML =
+          `<span class="btn__face" style="flex-direction:column;gap:2px;padding:4px 3px;">` +
+            `${filterSampleSvg(f.id)}` +
+            `<span class="btn__label" style="font-size:0.75rem;line-height:1.1;">${f.label}</span>` +
+          `</span>`;
+        btn.addEventListener('click', () => {
+          if (isCapturing) return;
+          playPop();
+          filterMode = f.id;
+          syncLiveTrayControls();
+          refreshAfterOptionChange();
+        });
+        filterRow.appendChild(btn);
+      }
 
-    if (hasCompletedStrip) {
-      shutterBtn.dataset.action = 'retake-photo';
-      shutterBtn.dataset.state = 'retake';
-      shutterBtn.disabled = locked;
-      shutterBtn.setAttribute('aria-label', 'Retake photo');
-      shutterBtn.innerHTML =
-        `<span class="btn__face">${icon('refresh', 26)}<span>Retake</span></span>`;
-      shutterBtn.addEventListener('click', handleRetake);
-    } else {
+      // Row 2: Flip | 72px raised circular Shutter hero | Effects
+      const liveRow = document.createElement('div');
+      liveRow.className = 'tray__row tray__row--live';
+
+      const flipBtn = document.createElement('button');
+      flipBtn.type = 'button';
+      flipBtn.className = 'btn btn--icon';
+      flipBtn.dataset.action = 'flip-camera';
+      flipBtn.disabled = locked;
+      flipBtn.setAttribute(
+        'aria-label',
+        facingMode === 'user' ? 'Flip to back camera' : 'Flip to front camera'
+      );
+      flipBtn.innerHTML = `<span class="btn__face">${icon('camera-flip', 24)}</span>`;
+      flipBtn.addEventListener('click', () => {
+        if (isCapturing || cameraState !== 'live') return;
+        playPop();
+        facingMode = facingMode === 'user' ? 'environment' : 'user';
+        startCamera();
+      });
+
+      const shutterBtn = document.createElement('button');
+      shutterBtn.type = 'button';
+      shutterBtn.className = 'btn btn--shutter btn--hero';
       shutterBtn.dataset.action = 'shutter';
       shutterBtn.dataset.state = 'capture';
-      const canUseShutter =
-        cameraState === 'live' || (rawShots.length > 0 && rawShots.length < shotCount);
-      shutterBtn.disabled = locked || !canUseShutter;
-      shutterBtn.setAttribute('aria-label', shotCount > 1 ? `Take ${shotCount}-shot strip` : 'Take photo');
+      shutterBtn.disabled = locked;
+      shutterBtn.setAttribute(
+        'aria-label',
+        shotCount > 1 ? `Take ${shotCount}-shot strip` : 'Take photo'
+      );
       shutterBtn.innerHTML =
-        `<span class="btn__face"><span class="shutter-ring">${icon('camera', 30)}</span></span>`;
+        `<span class="btn__face"><span class="shutter-ring">${icon('camera', 28)}</span></span>`;
       shutterBtn.addEventListener('click', beginCaptureSequence);
+
+      const effectsBtn = document.createElement('button');
+      effectsBtn.type = 'button';
+      effectsBtn.className = 'btn btn--tool';
+      effectsBtn.dataset.action = 'photo-effects';
+      effectsBtn.disabled = locked;
+      effectsBtn.setAttribute('aria-haspopup', 'dialog');
+      effectsBtn.setAttribute('aria-label', 'Photo effects');
+      effectsBtn.innerHTML =
+        `<span class="btn__face">${icon('sliders', 22)}<span class="btn__label">Effects</span></span>`;
+      effectsBtn.addEventListener('click', openEffectsSheet);
+
+      liveRow.append(flipBtn, shutterBtn, effectsBtn);
+      trayEl.append(filterRow, liveRow);
+      return;
     }
 
-    // Right: Upload Photo
-    const uploadBtn = document.createElement('button');
-    uploadBtn.type = 'button';
-    uploadBtn.className = 'btn';
-    uploadBtn.dataset.action = 'upload-photo';
-    uploadBtn.disabled = locked;
-    uploadBtn.setAttribute('aria-label', 'Upload photo from device');
-    uploadBtn.innerHTML =
-      `<span class="btn__face">${icon('upload', 26)}<span class="btn__label">Upload</span></span>`;
-    uploadBtn.addEventListener('click', () => {
-      if (locked) return;
-      playPop();
-      fileInput.click();
+    // State D: Completed Strip or Imported Photo -> 68px single row (Retake/Replace + Effects | PRINT)
+    detachPrintBtn();
+    trayEl.innerHTML = '';
+    renderedTrayMode = targetMode;
+    setTrayState?.('one');
+    setPrintHero?.(true);
+
+    const isImport = targetMode === 'complete-import';
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'tray__row tray__row--action';
+
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'tray__left';
+
+    const retakeBtn = document.createElement('button');
+    retakeBtn.type = 'button';
+    retakeBtn.className = 'btn';
+    retakeBtn.dataset.action = isImport ? 'replace-photo' : 'retake-photo';
+    retakeBtn.setAttribute('aria-label', isImport ? 'Replace photo' : 'Retake photo');
+    retakeBtn.innerHTML =
+      `<span class="btn__face">${icon('refresh', 22)}<span class="btn__label">${isImport ? 'Replace' : 'Retake'}</span></span>`;
+    retakeBtn.addEventListener('click', () => {
+      if (isImport) {
+        playPop();
+        fileInput.click();
+      } else {
+        handleRetake();
+      }
     });
 
-    shutterRow.append(flipBtn, shutterBtn, uploadBtn);
-    trayEl.appendChild(shutterRow);
+    const effectsBtn = document.createElement('button');
+    effectsBtn.type = 'button';
+    effectsBtn.className = 'btn btn--tool';
+    effectsBtn.dataset.action = 'photo-effects';
+    effectsBtn.setAttribute('aria-haspopup', 'dialog');
+    effectsBtn.setAttribute('aria-label', 'Photo effects and filters');
+    effectsBtn.innerHTML =
+      `<span class="btn__face">${icon('sliders', 22)}<span class="btn__label">Effects</span></span>`;
+    effectsBtn.addEventListener('click', openEffectsSheet);
+
+    leftGroup.append(retakeBtn, effectsBtn);
+    actionRow.appendChild(leftGroup);
+
+    if (printBtn) {
+      printBtn.hidden = false;
+      actionRow.appendChild(printBtn);
+    }
+
+    trayEl.appendChild(actionRow);
+  }
+
+  function renderAll() {
+    if (!mounted) return;
+    renderOverlay();
+    renderTray();
+    onStateChange?.();
   }
 
   // --- Tab Visibility Guard (CRITICAL: stop camera immediately when hidden!) ---
@@ -1201,9 +1440,8 @@ export function createPhotoboothMode(ctx) {
       cancelCountdownTimers();
       stopCameraStream();
       if (wasActive && !completedStripCanvas) {
-        renderOverlay();
-        renderTray();
-        onStateChange?.();
+        clearCanvasWhite(Math.min(CONSENT_PAPER_HEIGHT_PX, getMaxHeightPx()));
+        renderAll();
       }
     }
   }
@@ -1212,29 +1450,35 @@ export function createPhotoboothMode(ctx) {
 
   function mount() {
     mounted = true;
+    renderedTrayMode = null;
     paperEl?.classList.add('paper--pixelated');
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    if (completedStripCanvas && rawShots.length >= shotCount) {
+    if (completedStripCanvas && rawShots.length > 0 && sourceKind !== 'none') {
       paintCompletedStrip();
     } else {
-      const { shotH } = getStripMetrics(shotCount);
-      clearCanvasWhite(shotH);
+      completedStripCanvas = null;
+      clearCanvasWhite(Math.min(CONSENT_PAPER_HEIGHT_PX, getMaxHeightPx()));
     }
 
-    renderOverlay();
-    renderTray();
-    onStateChange?.();
+    renderAll();
   }
 
   function unmount() {
     mounted = false;
+    renderedTrayMode = null;
     document.removeEventListener('visibilitychange', handleVisibilityChange);
+
+    if (effectsSheetOpen) {
+      closePickerSheet?.();
+      effectsSheetOpen = false;
+    }
 
     // CRITICAL: immediately stop all MediaStream tracks, rAF loops & countdown timers!
     cancelCountdownTimers();
     stopCameraStream();
 
+    detachPrintBtn();
     paperEl?.classList.remove('paper--pixelated');
     if (overlayEl) overlayEl.innerHTML = '';
     if (trayEl) trayEl.innerHTML = '';

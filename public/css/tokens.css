@@ -69,6 +69,33 @@
   --tray-h: 192px;
   --action-h: 80px;
   --nav-h: 96px;
+
+  /* v2: opt in when the single header and integrated tray ship together.
+     Keep the four legacy heights above for the existing markup. */
+  --studio-header-h: 60px;
+  --studio-nav-h: 68px;
+  --studio-row-h: var(--target);
+  --studio-gap: 4px;
+  --studio-pad: 6px;
+  --studio-tray-one: calc(2 * var(--studio-pad) + var(--studio-row-h));
+  --studio-tray-two: calc(var(--studio-tray-one) + var(--studio-gap) + var(--studio-row-h));
+  --studio-shutter: 72px;
+  --studio-tray-live: calc(var(--studio-tray-one) + var(--studio-gap) + var(--studio-shutter));
+  --studio-paper-gap: 12px;
+  --studio-print-w: clamp(128px, 40vw, 168px);
+  --studio-type-action: 600 1.375rem/1.1 var(--font-display);
+
+  /* v2 control faces: quiet by default, selection and depth opt in. */
+  --quiet-face: transparent;
+  --quiet-feedback: #f6ebdc;
+  --tool-face: #f9eddd;
+  --stroke-soft: 1px solid var(--line);
+  --stroke-selected: 2px solid var(--ink);
+  --shadow-selected: 0 2px 4px rgb(73 42 20 / 12%);
+  --lift-selected: -2px;
+  --stroke-hero: 2px solid var(--ink);
+  --press-hero: translateY(2px);
+  --shadow-hero-down: inset 0 2px 3px rgb(48 41 57 / 14%);
   --radius-sm: 12px;
   --radius-md: 18px;
   --radius-lg: 26px;
@@ -113,6 +140,7 @@
 
 /* Recompute where the edge is chosen: inherited custom properties resolve early. */
 :root, :where(.btn__face) {
+  --shadow-hero: 0 3px 0 var(--btn-edge), 0 5px 6px rgb(73 42 20 / 12%);
   --shadow-raised: 0 4px 0 -2px var(--btn-edge), 0 4px 0 var(--ink),
     0 7px 8px rgb(73 42 20 / 13%), inset 0 3px 0 rgb(255 255 255 / 35%);
 }
@@ -131,5 +159,7 @@
     --ease-pop: linear;
     --press-transform: none;
     --lift: 0px;
+    --lift-selected: 0px;
+    --press-hero: none;
   }
 }

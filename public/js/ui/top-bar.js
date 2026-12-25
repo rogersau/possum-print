@@ -1,8 +1,14 @@
 /**
- * Fixed 2-Row Top Bar Chrome for Possum Print
+ * Single 60px Top Bar Chrome (v2) for Possum Print
  *
- * Row 1: Brand pill (+ compact height<460 menu button), Printer Status Pill, Passive Ticket Counter
- * Row 2: Sticker Box button, Mute toggle (56x56), Parent Lock gear (56x56, 3-second continuous hold ring)
+ * Left to right:
+ * 1. Brand mark (36px mascot + sr-only BRAND.name)
+ * 2. Compact flat printer status pill (Connect / … / connected check + battery / warning / Demo)
+ * 3. Passive ticket output (hidden when unlimited; gold ticket + count or moon + 0)
+ * 4. Flexible spacer
+ * 5. Quiet 56x56 Sticker Box icon button
+ * 6. Quiet 56x56 Mute toggle button (speaker/slash icon only)
+ * 7. Quiet 56x56 Parent Lock gear (3-second continuous press-and-hold clockwise ring)
  */
 
 import { BRAND } from '../brand.js';
@@ -35,13 +41,12 @@ function isUserCancelledError(err) {
 }
 
 /**
- * Create and mount the 2-row `.topbar` chrome inside `container`.
+ * Create and mount the single-row 60px `.topbar` chrome inside `container`.
  *
  * @param {Object} options
  * @param {HTMLElement} options.container
  * @param {() => void} [options.onOpenBox]
  * @param {() => void} [options.onOpenParentGate]
- * @param {() => void} [options.onOpenToolsSheet]
  * @param {(message: string) => void} [options.onToast]
  * @returns {{ update: () => void, destroy: () => void }}
  */
@@ -49,7 +54,6 @@ export function createTopBar({
   container,
   onOpenBox,
   onOpenParentGate,
-  onOpenToolsSheet,
   onToast,
 } = {}) {
   if (!container) {
@@ -63,37 +67,28 @@ export function createTopBar({
   const initialSettings = getSettings();
   setSoundEnabled(initialSettings.soundEnabled);
 
-  // --- Row 1: Brand (+ compact height<460 menu button), Printer button, Ticket output ---
-  const row1 = document.createElement('div');
-  row1.className = 'topbar__row';
+  // --- Single 60px Header Row ---
+  const row = document.createElement('div');
+  row.className = 'topbar__row';
 
-  const brandWrap = document.createElement('div');
-  brandWrap.className = 'brand';
-  brandWrap.setAttribute('aria-label', BRAND.name);
+  // 1. Brand mark (36px mascot + sr-only BRAND.name — no brand capsule)
+  const brandMark = document.createElement('div');
+  brandMark.className = 'brand-mark';
 
   const brandImg = document.createElement('img');
-  brandImg.className = 'brand__mascot';
   brandImg.src = './assets/icons/mascot.svg';
   brandImg.alt = '';
   brandImg.width = 36;
   brandImg.height = 36;
 
   const brandNameEl = document.createElement('span');
-  brandNameEl.className = 'brand__name';
+  brandNameEl.className = 'sr-only';
   brandNameEl.dataset.brandName = '';
   brandNameEl.textContent = BRAND.name;
 
-  brandWrap.append(brandImg, brandNameEl);
+  brandMark.append(brandImg, brandNameEl);
 
-  // Compact menu button (CSS shows only when viewport height < 460px)
-  const menuBtn = document.createElement('button');
-  menuBtn.type = 'button';
-  menuBtn.className = 'btn btn--icon btn--square topbar__menu topbar__tools-toggle';
-  menuBtn.dataset.action = 'open-tools';
-  menuBtn.setAttribute('aria-label', `${BRAND.name} tools`);
-  menuBtn.innerHTML = `<span class="btn__face">${icon('menu', 28)}</span>`;
-
-  // Printer status button (112px pill)
+  // 2. Compact flat printer status pill
   const printerBtn = document.createElement('button');
   printerBtn.type = 'button';
   printerBtn.className = 'btn printer';
@@ -103,38 +98,40 @@ export function createTopBar({
   printerFace.className = 'btn__face';
   printerBtn.appendChild(printerFace);
 
-  // Passive ticket counter
+  // 3. Passive ticket counter (hidden when unlimited)
   const ticketsEl = document.createElement('output');
   ticketsEl.className = 'tickets';
 
-  row1.append(brandWrap, menuBtn, printerBtn, ticketsEl);
+  // 4. Flexible spacer
+  const spacer = document.createElement('div');
+  spacer.className = 'topbar__spacer';
+  spacer.setAttribute('aria-hidden', 'true');
 
-  // --- Row 2: Sticker Box, Mute toggle (56x56), Parent Lock gear (56x56, 3s hold) ---
-  const row2 = document.createElement('div');
-  row2.className = 'topbar__row topbar__row--tools';
-
+  // 5. Quiet 56x56 Sticker Box icon button
   const boxBtn = document.createElement('button');
   boxBtn.type = 'button';
-  boxBtn.className = 'btn btn--box topbar__box';
+  boxBtn.className = 'btn btn--icon btn--box';
   boxBtn.dataset.action = 'open-box';
-  boxBtn.setAttribute('aria-label', 'Open Sticker Box');
-  boxBtn.innerHTML = `<span class="btn__face">${icon('box', 28)}<span class="btn__label">Sticker Box</span></span>`;
+  boxBtn.setAttribute('aria-label', 'Sticker Box');
+  boxBtn.innerHTML = `<span class="btn__face">${icon('box', 24)}</span>`;
 
+  // 6. Quiet 56x56 Mute toggle button (switches speaker/slash icon only)
   const muteBtn = document.createElement('button');
   muteBtn.type = 'button';
-  muteBtn.className = 'btn btn--icon btn--square btn--mute topbar__mute';
+  muteBtn.className = 'btn btn--icon btn--mute';
   muteBtn.dataset.action = 'toggle-mute';
   const muteFace = document.createElement('span');
   muteFace.className = 'btn__face';
   muteBtn.appendChild(muteFace);
 
+  // 7. Quiet 56x56 Parent Lock gear button (3-second continuous hold ring)
   const parentBtn = document.createElement('button');
   parentBtn.type = 'button';
-  parentBtn.className = 'btn btn--icon btn--square btn--flat btn--parent topbar__parent';
+  parentBtn.className = 'btn btn--icon btn--parent';
   parentBtn.dataset.action = 'parent-lock';
   parentBtn.setAttribute('aria-label', 'Grown-ups settings — press and hold for 3 seconds');
   parentBtn.style.setProperty('--hold-progress', '0');
-  // `.hold-ring` in app.css already applies `transform: translate(-50%, -50%) rotate(-90deg)` (12 o'clock clockwise)
+  // `.hold-ring` applies `transform: translate(-50%, -50%) rotate(-90deg)` (12 o'clock clockwise)
   // and `stroke-dasharray: 100; stroke-dashoffset: calc(100 - (var(--hold-progress, 0) * 100))`.
   // `pathLength="100"` normalizes the 48px (r=22, stroke=4) circle perimeter cleanly to 100 units.
   parentBtn.innerHTML =
@@ -143,10 +140,10 @@ export function createTopBar({
         `<circle class="hold-ring__track" cx="24" cy="24" r="${RING_RADIUS}"/>` +
         `<circle class="hold-ring__progress" cx="24" cy="24" r="${RING_RADIUS}" pathLength="100"/>` +
       '</svg>' +
-      icon('gear', 26) +
+      icon('gear', 24) +
     '</span>';
 
-  row2.append(boxBtn, muteBtn, parentBtn);
+  row.append(brandMark, printerBtn, ticketsEl, spacer, boxBtn, muteBtn, parentBtn);
 
   // --- Lightweight friendly printer status popover (connected / warning states) ---
   const popover = document.createElement('div');
@@ -156,11 +153,46 @@ export function createTopBar({
   popover.hidden = true;
   popover.style.cssText =
     'position:absolute;top:calc(100% + 4px);left:var(--gutter,12px);right:var(--gutter,12px);' +
-    'z-index:var(--z-sheet,25);background:var(--surface,#fffdf7);border:var(--stroke,2px solid #302939);' +
+    'z-index:var(--z-sheet,25);background:var(--surface,#fffdf7);' +
+    'border:var(--stroke-soft,1px solid var(--line,#dac5ab));' +
     'border-radius:var(--radius-md,18px);box-shadow:var(--shadow-sheet);padding:12px;' +
     'display:flex;flex-direction:column;gap:10px;';
 
-  container.append(row1, row2, popover);
+  container.append(row, popover);
+
+  // --- Compact narrow fallback: move Mute into Sticker Box header when space is tight ---
+  function syncCompactMute() {
+    if (row.dataset.compactMute === 'true') {
+      muteBtn.hidden = false;
+      delete row.dataset.compactMute;
+      row.classList.remove('topbar__row--compact-mute');
+      row.style.gridTemplateColumns = '';
+    }
+
+    const cssHidden =
+      typeof getComputedStyle === 'function' &&
+      getComputedStyle(muteBtn).display === 'none';
+
+    const overflows =
+      !cssHidden &&
+      row.clientWidth > 0 &&
+      row.scrollWidth > row.clientWidth + 1;
+
+    if (cssHidden || overflows) {
+      if (overflows) {
+        muteBtn.hidden = true;
+        row.dataset.compactMute = 'true';
+        row.classList.add('topbar__row--compact-mute');
+        const unlimited = row.classList.contains('topbar__row--unlimited');
+        row.style.gridTemplateColumns = unlimited
+          ? '36px minmax(56px, 104px) 1fr 56px 56px'
+          : '36px minmax(56px, 104px) max-content 1fr 56px 56px';
+      }
+      boxBtn.setAttribute('aria-label', 'Sticker Box and sound');
+    } else {
+      boxBtn.setAttribute('aria-label', 'Sticker Box');
+    }
+  }
 
   // --- Popover helpers ---
   function closePopover() {
@@ -179,10 +211,11 @@ export function createTopBar({
 
     const coverOpen = isCoverOpen(status);
     const paperEmpty = isPaperEmpty(status);
-    const batteryText =
-      status.battery !== null && status.battery !== undefined && Number.isFinite(Number(status.battery))
-        ? `${Math.round(Number(status.battery))}%`
-        : 'Unknown';
+    const hasBattery =
+      status.battery !== null &&
+      status.battery !== undefined &&
+      Number.isFinite(Number(status.battery));
+    const batteryText = hasBattery ? `${Math.round(Number(status.battery))}%` : 'Unknown';
 
     let headline = 'Printer Ready!';
     let subtext = `Battery: ${batteryText}`;
@@ -204,11 +237,25 @@ export function createTopBar({
     msgWrap.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
 
     const titleEl = document.createElement('div');
-    titleEl.style.cssText = 'display:flex;align-items:center;gap:8px;font:var(--type-button);color:var(--ink);';
-    titleEl.innerHTML = badgeIcon;
+    titleEl.style.cssText =
+      'display:flex;align-items:center;justify-content:space-between;gap:8px;' +
+      'font:var(--type-button);color:var(--ink);';
+
+    const titleLeft = document.createElement('span');
+    titleLeft.style.cssText = 'display:inline-flex;align-items:center;gap:8px;';
+    titleLeft.innerHTML = badgeIcon;
     const titleText = document.createElement('span');
     titleText.textContent = headline;
-    titleEl.appendChild(titleText);
+    titleLeft.appendChild(titleText);
+
+    titleEl.appendChild(titleLeft);
+
+    if (!coverOpen && !paperEmpty) {
+      const batteryWrap = document.createElement('span');
+      batteryWrap.style.cssText = 'display:inline-flex;align-items:center;gap:6px;';
+      batteryWrap.innerHTML = batteryIcon(status.battery);
+      titleEl.appendChild(batteryWrap);
+    }
 
     const detailEl = document.createElement('p');
     detailEl.style.cssText = 'font:var(--type-body);color:var(--ink-muted);';
@@ -221,7 +268,7 @@ export function createTopBar({
 
     const recheckBtn = document.createElement('button');
     recheckBtn.type = 'button';
-    recheckBtn.className = 'btn';
+    recheckBtn.className = 'btn btn--tool';
     recheckBtn.dataset.action = 'recheck-printer';
     recheckBtn.innerHTML = `<span class="btn__face">${icon('refresh', 20)}<span class="btn__label">Recheck</span></span>`;
     recheckBtn.addEventListener('click', async () => {
@@ -246,7 +293,7 @@ export function createTopBar({
 
     const disconnectBtn = document.createElement('button');
     disconnectBtn.type = 'button';
-    disconnectBtn.className = 'btn btn--flat';
+    disconnectBtn.className = 'btn';
     disconnectBtn.dataset.action = 'disconnect-printer';
     disconnectBtn.innerHTML = `<span class="btn__face">${icon('printer-off', 20)}<span class="btn__label">Disconnect</span></span>`;
     disconnectBtn.addEventListener('click', async () => {
@@ -287,7 +334,7 @@ export function createTopBar({
       printerBtn.removeAttribute('aria-busy');
       printerBtn.removeAttribute('aria-expanded');
       printerBtn.setAttribute('aria-label', 'Demo mode — Bluetooth unavailable. Tap for info.');
-      printerFace.innerHTML = `${icon('download', 22)}<span class="btn__label">Demo</span>`;
+      printerFace.innerHTML = `${icon('download', 20)}<span class="printer__label">Demo</span>`;
       closePopover();
       return;
     }
@@ -298,7 +345,8 @@ export function createTopBar({
       printerBtn.setAttribute('aria-busy', 'true');
       printerBtn.removeAttribute('aria-expanded');
       printerBtn.setAttribute('aria-label', 'Connecting to printer…');
-      printerFace.innerHTML = '<span class="printer__spinner" aria-hidden="true"></span><span class="btn__label">…</span>';
+      printerFace.innerHTML =
+        '<span class="printer__spinner" aria-hidden="true"></span><span class="printer__label">…</span>';
       closePopover();
       return;
     }
@@ -313,8 +361,7 @@ export function createTopBar({
         'aria-label',
         coverOpen ? 'Printer lid is open — tap for help' : 'Printer is out of paper — tap for help'
       );
-      printerFace.innerHTML =
-        `${icon('warning', 22)}${icon(coverOpen ? 'lid' : 'paper', 22)}`;
+      printerFace.innerHTML = `${icon('warning', 20)}${icon(coverOpen ? 'lid' : 'paper', 20)}`;
       renderPopover(status);
       return;
     }
@@ -330,11 +377,11 @@ export function createTopBar({
       printerBtn.setAttribute('aria-expanded', String(!popover.hidden));
       printerBtn.setAttribute('aria-label', `Printer connected, battery ${pctLabel}. Tap for status.`);
       printerFace.innerHTML =
-        `<span style="display:inline-flex;align-items:center;gap:1px;">` +
-          `${icon('printer', 22)}` +
-          `${icon('check', 15)}` +
-        `</span>` +
-        `${batteryIcon(status.battery)}`;
+        '<span style="display:inline-flex;align-items:center;gap:2px;">' +
+          icon('printer', 20) +
+          icon('check', 15) +
+        '</span>' +
+        `<span class="printer__label">${batteryIcon(status.battery)}</span>`;
       renderPopover(status);
       return;
     }
@@ -344,7 +391,7 @@ export function createTopBar({
     printerBtn.removeAttribute('aria-busy');
     printerBtn.removeAttribute('aria-expanded');
     printerBtn.setAttribute('aria-label', 'Connect Bluetooth printer');
-    printerFace.innerHTML = `${icon('printer', 24)}<span class="btn__label">Connect</span>`;
+    printerFace.innerHTML = `${icon('printer', 20)}<span class="printer__label">Connect</span>`;
     closePopover();
   }
 
@@ -356,11 +403,11 @@ export function createTopBar({
       ticketsEl.innerHTML = '';
       ticketsEl.removeAttribute('aria-label');
       delete ticketsEl.dataset.state;
-      row1.classList.add('topbar__row--unlimited');
+      row.classList.add('topbar__row--unlimited');
       return;
     }
 
-    row1.classList.remove('topbar__row--unlimited');
+    row.classList.remove('topbar__row--unlimited');
     ticketsEl.hidden = false;
 
     const remaining = Math.max(0, Math.floor(daily.remaining));
@@ -369,25 +416,15 @@ export function createTopBar({
 
     if (remaining === 0) {
       ticketsEl.dataset.state = 'empty';
-      const emptyStars = Array.from({ length: 5 }, () => icon('star-outline', 14)).join('');
       ticketsEl.innerHTML =
-        `<span class="tickets__stars" aria-hidden="true">${emptyStars}</span>` +
-        `<span class="tickets__moon" aria-hidden="true">${icon('moon', 15)}</span>`;
-      return;
-    }
-
-    if (remaining <= 5) {
-      ticketsEl.dataset.state = 'stars';
-      const stars = Array.from({ length: 5 }, (_, i) =>
-        icon(i < remaining ? 'star-filled' : 'star-outline', 14)
-      ).join('');
-      ticketsEl.innerHTML = `<span class="tickets__stars" aria-hidden="true">${stars}</span>`;
+        `<span class="tickets__moon" aria-hidden="true">${icon('moon', 18)}</span>` +
+        '<span class="tickets__count">0</span>';
       return;
     }
 
     ticketsEl.dataset.state = 'count';
     ticketsEl.innerHTML =
-      `<span class="tickets__ticket-icon" aria-hidden="true">${icon('ticket', 22)}</span>` +
+      `<span class="tickets__ticket-icon" aria-hidden="true">${icon('ticket', 20)}</span>` +
       `<span class="tickets__count">${remaining}</span>`;
   }
 
@@ -397,7 +434,7 @@ export function createTopBar({
     setSoundEnabled(!muted);
     muteBtn.setAttribute('aria-pressed', String(muted));
     muteBtn.setAttribute('aria-label', muted ? 'Sound muted — tap to turn on' : 'Sound on — tap to mute');
-    muteFace.innerHTML = icon(muted ? 'sound-off' : 'sound-on', 28);
+    muteFace.innerHTML = icon(muted ? 'sound-off' : 'sound-on', 24);
   }
 
   function update() {
@@ -405,19 +442,10 @@ export function createTopBar({
     updatePrinterButton(status);
     updateTickets();
     updateMuteButton();
+    syncCompactMute();
   }
 
   // --- Event Handlers ---
-  menuBtn.addEventListener('click', () => {
-    playPop();
-    closePopover();
-    if (typeof onOpenToolsSheet === 'function') {
-      onOpenToolsSheet();
-    } else {
-      row2.classList.toggle('topbar__row--expanded');
-    }
-  });
-
   printerBtn.addEventListener('click', async () => {
     const status = printerController.getStatus();
 
@@ -668,13 +696,23 @@ export function createTopBar({
     }
   }
 
+  let resizeObserver = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => syncCompactMute());
+    resizeObserver.observe(container);
+  }
+
   window.addEventListener('blur', cancelHold);
+  window.addEventListener('resize', syncCompactMute);
   document.addEventListener('visibilitychange', handleWindowBlurOrHide);
 
   // Subscribe to live printer & guardrail updates + periodic midnight rollover check
   const unsubPrinter = printerController.subscribe(() => update());
   const unsubGuardrails = subscribeGuardrails(() => update());
-  const midnightCheckId = setInterval(() => updateTickets(), 30000);
+  const midnightCheckId = setInterval(() => {
+    updateTickets();
+    syncCompactMute();
+  }, 30000);
 
   // Initial render
   update();
@@ -685,12 +723,14 @@ export function createTopBar({
       cancelHold();
       clearTimeout(suppressTimerId);
       clearInterval(midnightCheckId);
+      resizeObserver?.disconnect();
       unsubPrinter();
       unsubGuardrails();
       document.removeEventListener('pointerdown', handleDocPointerDown);
       document.removeEventListener('keydown', handleDocKeyDown);
       document.removeEventListener('visibilitychange', handleWindowBlurOrHide);
       window.removeEventListener('blur', cancelHold);
+      window.removeEventListener('resize', syncCompactMute);
     },
   };
 }

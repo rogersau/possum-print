@@ -1,14 +1,13 @@
 /**
- * Possum Print — Main Application Orchestrator
- * Wires the craft board shell, top bar, 5 kid creative modes,
- * shared sticker library, Sticker Box gallery, Thermal Preview modal,
- * Parent Gate & Settings drawer, and offline PWA Service Worker.
+ * Possum Print — Main Application Orchestrator (v2 Simplified Studio)
+ * Wires the 3-row craft board shell (60px header · paper-first workspace · 68px nav),
+ * shared integrated PRINT button, lightweight picker sheet, 5 creative modes,
+ * Sticker Box gallery, Thermal Preview modal, Parent Gate/Drawer, and offline SW.
  */
 
 import { BRAND } from './brand.js';
 import {
   getSettings,
-  updateSettings,
   getDailyState,
   canPrint,
   subscribeGuardrails,
@@ -41,11 +40,13 @@ const MODE_DEFS = [
 // DOM references
 const boardEl = document.getElementById('board');
 const topbarEl = document.getElementById('topbar');
+const workspaceEl = document.getElementById('workspace');
 const stageEl = document.getElementById('stage');
 const paperEl = document.getElementById('paper');
 const canvasEl = document.getElementById('stage-canvas');
 const overlayEl = document.getElementById('stage-overlay');
 const trayEl = document.getElementById('tray');
+const printParkingEl = document.getElementById('print-parking');
 const printBtn = document.getElementById('print-btn');
 const modeNavEl = document.getElementById('mode-nav');
 const toastEl = document.getElementById('toast');
@@ -56,9 +57,9 @@ const boxDialogEl = document.getElementById('box-dialog');
 const gateDialogEl = document.getElementById('gate-dialog');
 const parentDialogEl = document.getElementById('parent-dialog');
 const zoomDialogEl = document.getElementById('zoom-dialog');
-const toolsDialogEl = document.getElementById('tools-dialog');
+const pickerDialogEl = document.getElementById('picker-dialog');
 
-// Dynamic brand title & metadata
+// Dynamic brand title
 document.title = BRAND.name;
 
 // ============================================================================
@@ -66,11 +67,6 @@ document.title = BRAND.name;
 // ============================================================================
 let toastTimer = null;
 
-/**
- * Show a polite toast message (optionally with an Undo action button).
- * @param {string} message
- * @param {{ actionLabel?: string, onAction?: () => void, durationMs?: number }} [options]
- */
 function showToast(message, options = {}) {
   if (!toastEl || !message) return;
   if (toastTimer) {
@@ -100,7 +96,6 @@ function showToast(message, options = {}) {
     toastEl.appendChild(actionBtn);
   }
 
-  // Trigger visible transition
   requestAnimationFrame(() => {
     toastEl.classList.add('toast--visible');
     toastEl.dataset.visible = 'true';
@@ -121,7 +116,7 @@ function hideToast() {
 }
 
 // ============================================================================
-// Stage Paper Fit (Astra exact formula via ResizeObserver)
+// Stage Paper Fit (Astra v2 Paper-First Formula via ResizeObserver)
 // ============================================================================
 function fitPaper() {
   if (!stageEl || !paperEl || !canvasEl) return;
@@ -129,15 +124,17 @@ function fitPaper() {
   const cs = getComputedStyle(stageEl);
   const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
   const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-  const tearSpace = 14; // top + bottom 5px serrated teeth + subtle drop-shadow clearance
+  const tearSpace = 12; // 5px top + 5px bottom serrated teeth + clearance
 
   const availW = Math.max(80, stageEl.clientWidth - padX);
   const availH = Math.max(80, stageEl.clientHeight - padY - tearSpace);
+  const usableH = Math.max(availH, boardEl?.clientHeight || window.innerHeight);
 
   const W = Math.max(1, canvasEl.width || 384);
   const H = Math.max(1, canvasEl.height || 400);
 
-  const targetW = Math.min(384, availW, (availH * W) / H);
+  // Target 50–60% of usable height when aspect permits; never stretch
+  const targetW = Math.min(384, availW, (availH * W) / H, (0.6 * usableH * W) / H);
   const targetH = (targetW * H) / W;
 
   paperEl.style.width = `${Math.round(targetW * 100) / 100}px`;
@@ -148,6 +145,120 @@ function fitPaper() {
 const stageResizeObserver = new ResizeObserver(() => fitPaper());
 stageResizeObserver.observe(stageEl);
 window.addEventListener('resize', fitPaper);
+
+// ============================================================================
+// Shared Lightweight Picker Sheet (`#picker-dialog`)
+// Used by Draw More, Stickers Frame/Move, Camera Effects, Badges Frame/Font, Play Options
+// ============================================================================
+let pickerOpenerEl = null;
+let pickerOnCloseCb = null;
+
+function closePickerSheet() {
+  if (pickerDialogEl && pickerDialogEl.open) {
+    pickerDialogEl.close();
+  }
+}
+
+function openPickerSheet({ title = 'Options', renderBody, onClose } = {}) {
+  if (!pickerDialogEl) return;
+  pickerOpenerEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  pickerOnCloseCb = typeof onClose === 'function' ? onClose : null;
+
+  pickerDialogEl.innerHTML = '';
+
+  const head = document.createElement('header');
+  head.className = 'sheet__head';
+  const h2 = document.createElement('h2');
+  h2.className = 'sheet__title';
+  h2.id = 'picker-title';
+  h2.tabIndex = -1;
+  h2.textContent = title;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'btn btn--icon';
+  closeBtn.dataset.action = 'close-picker';
+  closeBtn.setAttribute('aria-label', `Close ${title}`);
+  closeBtn.innerHTML = `<span class="btn__face">${icon('close', 24)}</span>`;
+  closeBtn.addEventListener('click', () => {
+    playPop();
+    closePickerSheet();
+  });
+
+  head.append(h2, closeBtn);
+
+  const body = document.createElement('div');
+  body.className = 'sheet__body';
+
+  pickerDialogEl.append(head, body);
+
+  if (typeof renderBody === 'function') {
+    renderBody(body, closePickerSheet);
+  }
+
+  // Propagate current mode accent onto picker dialog so selected choices match active mode!
+  const activeDef = MODE_DEFS.find((m) => m.id === activeModeId);
+  if (activeDef) {
+    pickerDialogEl.dataset.mode = activeDef.cssMode;
+  }
+
+  if (!pickerDialogEl.open) {
+    pickerDialogEl.showModal();
+  }
+  h2.focus();
+}
+
+pickerDialogEl?.addEventListener('click', (e) => {
+  if (e.target === pickerDialogEl) {
+    closePickerSheet();
+  }
+});
+
+pickerDialogEl?.addEventListener('close', () => {
+  const cb = pickerOnCloseCb;
+  pickerOnCloseCb = null;
+  if (cb) {
+    try {
+      cb();
+    } catch (err) {
+      console.error('Picker onClose error:', err);
+    }
+  }
+  if (pickerOpenerEl && typeof pickerOpenerEl.focus === 'function' && document.contains(pickerOpenerEl)) {
+    pickerOpenerEl.focus();
+  }
+  pickerOpenerEl = null;
+});
+
+// ============================================================================
+// Tray State & Shared PRINT Button Management
+// ============================================================================
+let printHeroMode = true;
+
+function parkPrintButton() {
+  if (printBtn && printParkingEl && printBtn.parentNode !== printParkingEl) {
+    printParkingEl.appendChild(printBtn);
+  }
+}
+
+function setTrayState(state = 'two') {
+  const valid = state === 'none' || state === 'one' || state === 'two' || state === 'live' ? state : 'two';
+  if (workspaceEl) {
+    workspaceEl.dataset.tray = valid;
+  }
+  if (trayEl) {
+    trayEl.hidden = valid === 'none';
+  }
+  if (valid === 'none' || valid === 'live') {
+    parkPrintButton();
+  }
+  requestAnimationFrame(fitPaper);
+}
+
+function setPrintHero(isHero) {
+  printHeroMode = Boolean(isHero);
+  updatePrintAction();
+}
 
 // ============================================================================
 // Shared Sheets & Chrome Controllers
@@ -168,8 +279,7 @@ let activeModeId = 'doodle';
 let activeMode = null;
 
 function getCurrentCanvasExport() {
-  if (!activeMode) return null;
-  if (activeMode.isEmpty()) return null;
+  if (!activeMode || activeMode.isEmpty()) return null;
   const exp = activeMode.getExport();
   if (!exp || !exp.canvas) return null;
   return {
@@ -187,7 +297,6 @@ const stickerBox = createStickerBox({
   dialogEl: boxDialogEl,
   getCurrentCanvas: getCurrentCanvasExport,
   onSelectSticker: (sticker) => {
-    // Load saved thermal PNG into an offscreen canvas and open normal preview modal
     const img = new Image();
     img.onload = () => {
       const c = document.createElement('canvas');
@@ -239,89 +348,10 @@ const parentControls = createParentControls({
   onToast: showToast,
 });
 
-// Ultra-short screen (<460px height) collapsed tools sheet
-function openCompactToolsSheet() {
-  const settings = getSettings();
-  const muted = !settings.soundEnabled;
-
-  toolsDialogEl.innerHTML = `
-    <header class="sheet__head">
-      <h2 class="sheet__title" id="tools-title" tabindex="-1">${BRAND.name}</h2>
-      <button type="button" class="btn btn--icon btn--flat" data-action="close-tools" aria-label="Close menu">
-        <span class="btn__face">${icon('close', 24)}</span>
-      </button>
-    </header>
-    <div class="sheet__body">
-      <div class="sheet__actions sheet__actions--stack">
-        <button type="button" class="btn btn--full" data-action="compact-box">
-          <span class="btn__face">${icon('box', 24)} <span>Sticker Box</span></span>
-        </button>
-        <button type="button" class="btn btn--full" data-action="compact-mute" aria-pressed="${muted ? 'true' : 'false'}">
-          <span class="btn__face">${icon(muted ? 'sound-off' : 'sound-on', 24)} <span>${muted ? 'Sound Off' : 'Sound On'}</span></span>
-        </button>
-        <button type="button" class="btn btn--full btn--flat" data-action="compact-parent">
-          <span class="btn__face">${icon('gear', 24)} <span>Grown-ups (Hold 3s)</span></span>
-        </button>
-      </div>
-    </div>
-  `;
-
-  toolsDialogEl.querySelector('[data-action="close-tools"]')?.addEventListener('click', () => {
-    playPop();
-    toolsDialogEl.close();
-  });
-  toolsDialogEl.querySelector('[data-action="compact-box"]')?.addEventListener('click', () => {
-    playPop();
-    toolsDialogEl.close();
-    stickerBox.open();
-  });
-  toolsDialogEl.querySelector('[data-action="compact-mute"]')?.addEventListener('click', () => {
-    const next = !getSettings().soundEnabled;
-    updateSettings({ soundEnabled: next });
-    setSoundEnabled(next);
-    if (next) playPop();
-    topBar.update();
-    openCompactToolsSheet();
-  });
-
-  // 3-second hold on parent button inside compact sheet
-  const parentBtn = toolsDialogEl.querySelector('[data-action="compact-parent"]');
-  if (parentBtn) {
-    let holdTimer = null;
-    const startHold = () => {
-      holdTimer = setTimeout(() => {
-        holdTimer = null;
-        toolsDialogEl.close();
-        parentControls.openGate();
-      }, 3000);
-    };
-    const cancelHold = () => {
-      if (holdTimer) {
-        clearTimeout(holdTimer);
-        holdTimer = null;
-      }
-    };
-    parentBtn.addEventListener('pointerdown', startHold);
-    parentBtn.addEventListener('pointerup', cancelHold);
-    parentBtn.addEventListener('pointerleave', cancelHold);
-    parentBtn.addEventListener('pointercancel', cancelHold);
-  }
-
-  if (!toolsDialogEl.open) {
-    toolsDialogEl.showModal();
-  }
-  toolsDialogEl.querySelector('#tools-title')?.focus();
-}
-
-toolsDialogEl?.addEventListener('click', (e) => {
-  if (e.target === toolsDialogEl) toolsDialogEl.close();
-});
-
 const topBar = createTopBar({
   container: topbarEl,
   onOpenBox: () => stickerBox.open(),
   onOpenParentGate: () => parentControls.openGate(),
-  onOpenToolsSheet: openCompactToolsSheet,
   onToast: showToast,
 });
 
@@ -336,6 +366,11 @@ const sharedModeCtx = {
   trayEl,
   libraryDialogEl,
   zoomDialogEl,
+  printBtn,
+  setTrayState,
+  setPrintHero,
+  openPickerSheet,
+  closePickerSheet,
   getSettings,
   onStateChange: () => {
     updatePrintAction();
@@ -376,7 +411,7 @@ function renderModeNav() {
           ${current ? 'aria-current="page"' : ''}
         >
           <span class="btn__face">
-            <span class="mode__icon" aria-hidden="true">${icon(m.iconName, 32)}</span>
+            <span class="mode__icon" aria-hidden="true">${icon(m.iconName, 28)}</span>
             <span class="mode__label">${m.label}</span>
           </span>
         </button>
@@ -399,7 +434,9 @@ function switchMode(nextModeId) {
   if (!modeInstances[nextModeId]) return;
   if (activeMode && activeMode.id === nextModeId) return;
 
-  // Unmount old mode cleanly (stops camera tracks, preserves drafts)
+  closePickerSheet();
+  parkPrintButton();
+
   if (activeMode) {
     try {
       activeMode.unmount();
@@ -408,7 +445,8 @@ function switchMode(nextModeId) {
     }
   }
 
-  // Reset shared stage overlay & tray cleanly
+  // Park again in case unmount touched tray DOM
+  parkPrintButton();
   overlayEl.innerHTML = '';
   trayEl.innerHTML = '';
   paperEl.classList.remove('paper--pixelated');
@@ -416,14 +454,15 @@ function switchMode(nextModeId) {
 
   activeModeId = nextModeId;
   activeMode = modeInstances[nextModeId];
+  printHeroMode = true;
 
   const def = MODE_DEFS.find((m) => m.id === nextModeId) || MODE_DEFS[0];
   boardEl.dataset.mode = def.cssMode;
   trayEl.setAttribute('aria-label', def.trayLabel);
+  setTrayState('two');
 
   renderModeNav();
 
-  // Mount new mode
   activeMode.mount();
   fitPaper();
   updatePrintAction();
@@ -437,7 +476,7 @@ function ensureActiveModeVisible(settings) {
 }
 
 // ============================================================================
-// Floating Action Bar PRINT Button (Ready / Empty / Cooldown / Nap Time)
+// Integrated Row-2 PRINT Button (Hero / Flat Green / Empty / Cooldown / Nap)
 // ============================================================================
 let cooldownInterval = null;
 
@@ -448,7 +487,6 @@ function updatePrintAction() {
   const check = canPrint();
   const settings = getSettings();
 
-  // Manage ticking interval during active cooldown
   if (check.reason === 'cooldown') {
     if (!cooldownInterval) {
       cooldownInterval = setInterval(() => {
@@ -468,27 +506,28 @@ function updatePrintAction() {
 
   printBtn.disabled = empty;
   delete printBtn.dataset.state;
+  printBtn.classList.remove('btn--hero', 'btn--fill', 'btn--primary');
 
   if (empty) {
     printBtn.setAttribute('aria-label', 'Print sticker (add something to paper first)');
     printBtn.innerHTML = `
       <span class="btn__face">
-        ${icon('printer', 32)}
+        ${icon('printer', 26)}
         <span>PRINT</span>
       </span>
     `;
     return;
   }
 
-  // Zero tickets takes precedence over cooldown (per Astra DESIGN.md)
+  // Zero tickets precedes cooldown
   if (check.reason === 'limit') {
     printBtn.dataset.state = 'nap';
     printBtn.setAttribute('aria-label', 'Nap time — 0 prints left today. Tap to view or save.');
     printBtn.innerHTML = `
       <span class="btn__face">
         <span class="nap-mascot" aria-hidden="true">
-          <img src="./assets/icons/mascot.svg" alt="" width="36" height="36">
-          <span class="nap-mascot__zzz">${icon('moon', 14)} Zzz</span>
+          <img src="./assets/icons/mascot.svg" alt="" width="28" height="28">
+          ${icon('moon', 16)}
         </span>
         <span>Nap time</span>
       </span>
@@ -506,23 +545,24 @@ function updatePrintAction() {
     printBtn.innerHTML = `
       <span class="btn__face">
         <span class="cooldown-ring" style="--cooldown-progress:${progress.toFixed(3)}" aria-hidden="true">
-          <svg viewBox="0 0 44 44" width="44" height="44">
+          <svg viewBox="0 0 44 44" width="38" height="38">
             <circle class="cooldown-ring__track" cx="22" cy="22" r="18" fill="none" stroke-width="4" pathLength="100"></circle>
             <circle class="cooldown-ring__arc" cx="22" cy="22" r="18" fill="none" stroke-width="4" pathLength="100"></circle>
           </svg>
           <span class="cooldown-ring__secs">${secs}</span>
         </span>
-        <span>Wait ${secs}s</span>
+        <span>${secs}s</span>
       </span>
     `;
     return;
   }
 
-  // Ready state
+  // Ready state: raised hero by default, flat green when Play owns the hero slot
+  printBtn.classList.add('btn--primary', printHeroMode ? 'btn--hero' : 'btn--fill');
   printBtn.setAttribute('aria-label', 'Preview and print sticker');
   printBtn.innerHTML = `
     <span class="btn__face">
-      ${icon('printer', 36)}
+      ${icon('printer', 28)}
       <span>PRINT</span>
     </span>
   `;
@@ -560,7 +600,6 @@ printerController.subscribe(() => {
   topBar.update();
 });
 
-// Re-evaluate midnight rollover & limits whenever returning to the app
 let lastSeenDateKey = getDailyState().dateKey;
 function checkDateRollover() {
   const currentKey = getDailyState().dateKey;
@@ -582,7 +621,6 @@ document.addEventListener('visibilitychange', () => {
 
 setInterval(checkDateRollover, 60_000);
 
-// Register offline Service Worker
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch((err) => {

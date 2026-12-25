@@ -90,10 +90,10 @@ export function createParentControls({
   }
 
   gateDialogEl.classList.add('sheet', 'sheet--gate');
-  gateDialogEl.setAttribute('aria-labelledby', 'parent-gate-title');
+  gateDialogEl.setAttribute('aria-labelledby', 'gate-title');
 
   drawerDialogEl.classList.add('sheet', 'sheet--parent');
-  drawerDialogEl.setAttribute('aria-labelledby', 'parent-drawer-title');
+  drawerDialogEl.setAttribute('aria-labelledby', 'parent-title');
 
   let openerEl = null;
   let currentChallenge = null;
@@ -216,14 +216,14 @@ export function createParentControls({
     head.className = 'sheet__head';
 
     const title = document.createElement('h2');
-    title.id = 'parent-gate-title';
+    title.id = 'gate-title';
     title.className = 'sheet__title';
     title.tabIndex = -1;
     title.textContent = 'Grown-ups Only';
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.className = 'btn btn--icon btn--square btn--flat';
+    closeBtn.className = 'btn btn--icon';
     closeBtn.dataset.action = 'close-gate';
     closeBtn.setAttribute('aria-label', 'Cancel');
     closeBtn.innerHTML = `<span class="btn__face">${icon('close', 24)}</span>`;
@@ -285,9 +285,9 @@ export function createParentControls({
 
     const unlockBtn = document.createElement('button');
     unlockBtn.type = 'submit';
-    unlockBtn.className = 'btn btn--primary';
+    unlockBtn.className = 'btn btn--primary btn--hero';
     unlockBtn.dataset.action = 'unlock-gate';
-    unlockBtn.innerHTML = `<span class="btn__face">${icon('lock', 22)}<span>Unlock</span></span>`;
+    unlockBtn.innerHTML = `<span class="btn__face">${icon('lock', 24)}<span>Unlock</span></span>`;
 
     footer.append(cancelBtn, unlockBtn);
     form.append(body, footer);
@@ -326,7 +326,7 @@ export function createParentControls({
   function makeChipButton({ label, sublabel = '', selected, onClick, actionName }) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'btn chip';
+    btn.className = 'btn btn--tool chip';
     if (actionName) btn.dataset.action = actionName;
     btn.setAttribute('aria-pressed', String(Boolean(selected)));
 
@@ -460,14 +460,14 @@ export function createParentControls({
     head.className = 'sheet__head';
 
     const title = document.createElement('h2');
-    title.id = 'parent-drawer-title';
+    title.id = 'parent-title';
     title.className = 'sheet__title';
     title.tabIndex = -1;
     title.textContent = 'Grown-ups';
 
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
-    doneBtn.className = 'btn btn--primary';
+    doneBtn.className = 'btn btn--primary btn--fill';
     doneBtn.dataset.action = 'close-parent';
     doneBtn.innerHTML = `<span class="btn__face">${icon('check', 22)}<span>Done</span></span>`;
     doneBtn.addEventListener('click', () => {
@@ -492,7 +492,7 @@ export function createParentControls({
     g1Label.textContent = 'Daily Sticker Limit';
 
     const limitChips = document.createElement('div');
-    limitChips.className = 'chip-wrap';
+    limitChips.className = 'chip-wrap chip-wrap--limits';
     limitChips.setAttribute('role', 'group');
     limitChips.setAttribute('aria-label', 'Daily sticker limit');
 
@@ -532,7 +532,7 @@ export function createParentControls({
     if (settings.dailyLimit > 0) {
       const bonusBtn = document.createElement('button');
       bonusBtn.type = 'button';
-      bonusBtn.className = 'btn';
+      bonusBtn.className = 'btn btn--tool';
       bonusBtn.dataset.action = 'add-bonus-tickets';
       bonusBtn.innerHTML = `<span class="btn__face">${icon('ticket', 22)}<span>+5 Bonus Tickets</span></span>`;
       bonusBtn.addEventListener('click', () => {
@@ -668,7 +668,7 @@ export function createParentControls({
 
     const testStripBtn = document.createElement('button');
     testStripBtn.type = 'button';
-    testStripBtn.className = 'btn btn--full';
+    testStripBtn.className = 'btn btn--tool btn--full';
     testStripBtn.dataset.action = 'print-test-strip';
     testStripBtn.innerHTML = `<span class="btn__face">${icon('printer', 24)}<span>Print Test Strip</span></span>`;
     testStripBtn.addEventListener('click', () => {
@@ -723,7 +723,7 @@ export function createParentControls({
 
     const feedMinusBtn = document.createElement('button');
     feedMinusBtn.type = 'button';
-    feedMinusBtn.className = 'btn btn--icon btn--square';
+    feedMinusBtn.className = 'btn btn--icon btn--tool';
     feedMinusBtn.setAttribute('aria-label', 'Decrease tear feed margin');
     feedMinusBtn.innerHTML = `<span class="btn__face">${icon('minus', 22)}</span>`;
     feedMinusBtn.addEventListener('click', () => {
@@ -733,7 +733,7 @@ export function createParentControls({
 
     const feedPlusBtn = document.createElement('button');
     feedPlusBtn.type = 'button';
-    feedPlusBtn.className = 'btn btn--icon btn--square';
+    feedPlusBtn.className = 'btn btn--icon btn--tool';
     feedPlusBtn.setAttribute('aria-label', 'Increase tear feed margin');
     feedPlusBtn.innerHTML = `<span class="btn__face">${icon('plus', 22)}</span>`;
     feedPlusBtn.addEventListener('click', () => {
@@ -859,7 +859,7 @@ export function createParentControls({
 
     const reconnectBtn = document.createElement('button');
     reconnectBtn.type = 'button';
-    reconnectBtn.className = 'btn btn--full';
+    reconnectBtn.className = 'btn btn--tool btn--full';
     reconnectBtn.dataset.action = 'ble-reconnect';
     reconnectBtn.disabled = !status.available || status.connecting;
     reconnectBtn.innerHTML =
@@ -891,7 +891,7 @@ export function createParentControls({
 
     const showAllBtBtn = document.createElement('button');
     showAllBtBtn.type = 'button';
-    showAllBtBtn.className = 'btn btn--full';
+    showAllBtBtn.className = 'btn btn--tool btn--full';
     showAllBtBtn.dataset.action = 'ble-show-all';
     showAllBtBtn.disabled = !status.available || status.connecting;
     showAllBtBtn.innerHTML =
@@ -997,7 +997,7 @@ export function createParentControls({
 
       const clearBtn = document.createElement('button');
       clearBtn.type = 'button';
-      clearBtn.className = 'btn btn--danger btn--full';
+      clearBtn.className = 'btn btn--danger-soft btn--full';
       clearBtn.dataset.action = 'request-clear-stickers';
       clearBtn.innerHTML = `<span class="btn__face">${icon('trash', 22)}<span>Clear Saved Stickers</span></span>`;
       clearBtn.addEventListener('click', () => {
@@ -1012,7 +1012,7 @@ export function createParentControls({
 
       const resetBtn = document.createElement('button');
       resetBtn.type = 'button';
-      resetBtn.className = 'btn btn--danger btn--full';
+      resetBtn.className = 'btn btn--danger-soft btn--full';
       resetBtn.dataset.action = 'request-reset-settings';
       resetBtn.innerHTML = `<span class="btn__face">${icon('refresh', 22)}<span>Reset Settings</span></span>`;
       resetBtn.addEventListener('click', () => {
@@ -1050,7 +1050,7 @@ export function createParentControls({
       drawerDialogEl.showModal();
     }
 
-    const heading = drawerDialogEl.querySelector('#parent-drawer-title');
+    const heading = drawerDialogEl.querySelector('#parent-title');
     heading?.focus();
 
     if (!unsubPrinter) {

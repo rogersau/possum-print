@@ -1,137 +1,110 @@
-# Sticker studio · implementation guide
+# Possum Print · v2 simplified design spec
 
-The desk stays still while the paper and tools change. Reserve colour for things a child can touch, status and the possum. Everything inside the printable rectangle is black or white. Show the result of each choice immediately, without a separate Apply step.
+The first thing a child sees is white paper. The next is a row of tools they can try immediately. Show the result on the paper as soon as they tap. Keep the cream desk (#fff8ee), brushtail possum, little paper teeth and five pastel colours. Save the chunky rubber edge for one action at a time.
 
-Use `public/css/tokens.css` first. Import `BRAND` from `public/js/brand.js` and set every product-name slot (including accessible labels and document title) from `BRAND.name` via text content. Keep the full accessible name if the visible label truncates. Use `BRAND.mascotName` if naming the animal. No lettering in the art or CSS-generated product copy. Use `public/assets/icons/mascot.svg` at 36px in the header and 112px in empty states. For ordinary 192/512 icons render it square on `--desk`; for maskable variants center at 60% width on a full-bleed cream square.
+This is the implementation target. Load `public/css/tokens.css` before `app.css`. The new tokens are additive so the current three-row UI can keep running until markup and styles change together.
 
-## Board geometry
+## What disappears from the first screen
 
-CSS px at default text size, border-box throughout. Set viewport `width=device-width,initial-scale=1,viewport-fit=cover`. Preserve zoom. Body margin 0, `--desk` plus `--desk-pattern`, `--ink`, `--type-body`. Give the viewport wrapper `height:100vh; height:100dvh`, padding from the four `--safe-*` variables, overflow hidden. Center `.board` horizontally, width 100%, max-width `--board-max` (520), height 100%, background `--desk`, `--shadow-board`, isolation isolate. No outer gutters on phones. Use a single minmax(0,1fr) column, min-width and min-height 0 on grid children. Set grid rows to `var(--header-h) minmax(0,1fr) var(--action-h) var(--nav-h)`; `.workspace` has rows `minmax(0,1fr) var(--tray-h)`.
+Baseline: the eight mobile captures in `.review-shots/` at 390 × 844 CSS px. Counts include mode buttons across the full rails, including disabled and partially hidden choices. Exclude the shared header, PRINT, five tabs and the badge input. Camera includes consent actions. No sheet opens automatically.
 
-| Region | 390 × 844, no insets (x, y, w, h) | Internal geometry |
-|---|---|---|
-| Header | 0, 0, 390, 128 | 4 top, 56, 8 gap, 56, 4 bottom; 12 sides |
-| Stage | 0, 128, 390, 348 | 16 padding, centered on dotted inset mat |
-| Tools | 0, 476, 390, 192 | 4 top, three 56 rows, 8 gaps, 4 bottom; 12 sides |
-| Action | 0, 668, 390, 80 | 8 top, 64 button, 8 bottom |
-| Modes | 0, 748, 390, 96 | 12 top, 72 tabs, 12 bottom; 12 sides |
+| Mode | v1 → v2 buttons | What remains visible | Tray height incl. PRINT |
+|---|---:|---|---:|
+| Draw | 13 → 7 | Three dots, eraser, undo, More, clear | 192 + 80 → 128 |
+| Stickers | 15 → 2–5 idle / 7 selected | Add, up to three recents, Frame; selection replaces these | 208 + 80 → 128 |
+| Camera | 15 → 2 before consent / 7 live | Start or pick; then four filters, flip, shutter, effects | 216 + 80 → 0 / 144 |
+| Badges | 13 → 3 | Frame, Font, Sticker below the input | 192 + 80 → 128 |
+| Play | 8 → 6 for Maze | Four activities, one option, shuffle | 192 + 80 → 128 |
 
-Scale only the stage with available height. At usable heights under 740 set tray to 128 with internal vertical scroll; under 600 set `.workspace` to one vertical scroller with stage at least 236 and tray auto (192 minimum). Below 460 collapse the second header row into a tools sheet opened by a 56 square menu replacing the brand pill; preserve printer and tickets, set header to 64. While typing with the software keyboard, allow the entire board to scroll vertically, bring input into view and restore position on blur. Use `interactive-widget=resizes-content` where supported. At large text sizes let rows grow and use the same scroll fallback. Keep 56 minimum targets. No document horizontal scroll. At widths under 360 use 8 gutters and 4 gaps between tabs; below 312 wrap tabs onto a second row and increase nav height by 80. Allow intentional horizontal scroll **only inside rails** (`overflow-x:auto`, snap proximity at start, last item fully reachable, visible partial next item, scroll focused item into view). No nested horizontal swipe navigation.
+## Measure the paper first
 
-## Shared parts
+Use border-box, `100vh` then `100dvh`, subtract all four safe insets once, center the board (max 520), preserve browser zoom. All dimensions below are CSS px at default type size, no insets. Set `min-width:0; min-height:0` on grid children.
 
-- Load local WOFF2 via `@font-face` matching token family names, `font-display:swap`. Fredoka 600 for tabs, buttons, titles and PRINT; Nunito 600 for instructions and settings; Patrick Hand 20 for one-line hints. Reserve Bangers and Silkscreen for badge artwork and their samples. Wait for the chosen font before rasterizing; disable missing font choices. Cache assets locally.
-- `.btn` is a stationary transparent native button, minimum 56 × 56, padding 0. `.btn__face` fills it, centered flex, gap 6, horizontal padding 12 (0 for icon-only), `--type-button`, ink, surface, `--stroke`, radius 18, `--shadow-raised`. Use `--btn-edge` for the corresponding mode edge. Active: face `--press-transform` and `--shadow-pressed`, transition transform/shadow `--time-press` ease-out. Disabled: neutral disabled pair, no shadow. Selected chips use the mode colour plus inset 2px ink ring and check. Pill radius for chips. Use dark ink on all pastels; white on solid danger red. Focus-visible 3px `--focus` outline offset 2, inset where clipped. Give each row 4px shadow clearance.
-- Icons: local SVG, 24-unit grid, 2.25 round strokes, simple silhouette, 28 square (36 for primary actions). Put an icon before every action label; icon-only buttons require accessible names. Never rely solely on colour, sound or literacy. Use `touch-action:manipulation` for buttons; `none` only on direct manipulation surfaces. No hover requirement. Mute suppresses all optional sounds. Announce results in one polite status region. Respect reduced motion tokens; omit pulse, bounce, flash and animated feed decoration when reduced. Keep actual safety timers, numeric countdown and progress values intact.
-- Layer order: stage, selection, tools, chrome, action, scrim, sheet, toast (`--z-*`). Prefer native modal dialogs with `::backdrop` in `--scrim`; put modal announcements inside. Center bottom sheets in the safe area, max-width 520, max-height 92% of safe height, surface, 32 top corners, sheet shadow, 16 padding, 12 gaps. Pin heading/close and footer; scroll middle only. Focus heading on open, contain focus, restore opener on close. Android Back/Escape closes topmost layer unless sending. Never dismiss a destructive prompt by accepting it.
+| 390 × 844 | y | Height | Layout |
+|---|---:|---:|---|
+| Header | 0 | 60 | 2 + 56 + 2 |
+| Stage | 60 | 588 | Flexible; 12 clear on each side, including room for tears |
+| Integrated tray | 648 | 128 | 6 + 56 + 4 + 56 + 6; PRINT at right in row two |
+| Modes | 776 | 68 | 6 + 56 + 6 |
 
-## Fixed chrome
+Draw chrome falls from 496 to 256 px; the stage grows from 348 to 588. Keep the stage cream with the faint `--desk-pattern`, no dark inset, lip or rule. Center the sheet with `--paper-shadow`. Use 5px white masked teeth (`--paper-mask` and WebKit equivalent) beyond both ends, upper edge rotated 180°. A faint 48px tool and one short handwritten hint disappear on the first mark. Keep every hint, handle, tooth and selection out of exported pixels.
 
-**Row 1:** columns `minmax(0,1fr) 112px 84px`, gap 8. Brand pill (154 × 56 at reference), surface, 8 padding, 36 possum, 4 gap, Fredoka 18 single line ellipsis. Below 360 show mascot alone if needed. Printer button: 24 printer plus 16px label, disconnected coral **Connect** with a soft shadow pulse every 1800ms. Tap invokes the filtered Bluetooth picker directly; cancellation returns to Connect with work intact. Connecting: amber, spinner and ellipsis, prevent repeat. Connected: green, printer/check and 32 × 16 four-segment battery (unknown shows `?`); tap opens status. Yellow warning overrides green: triangle plus paper roll or open lid, tap for “Add paper” or “Close lid” and Recheck. Keep BLE technical strings in settings. Unsupported browser: show Demo with download icon.
+**Target 50–60% of usable height for the white sheet when its aspect permits.** Measure the padded stage with ResizeObserver. For H output rows, display width = `min(384, innerWidth, innerHeight × 384 / H, 0.60 × usableHeight × 384 / H)`; height = width × H / 384. At reference size, 520 rows gives 366 × 496 (59%); 600 gives 324 × 506 (60%). Keep the 5 cm default: 400 rows gives 366 × 381 (45%, up from about 288 × 300 in the Draw capture). Width limits short paper. Never stretch, invent printable margins or change paper consumption to meet a screen target. On long strips allow Fit / Width and Hand pan in a full-height editor, restoring position on return. Actual canvas stays **384 × H** at every DPR, black on white; map pointer coordinates through the displayed rect.
 
-Ticket status is a passive counter: five 14px outlined stars, filled gold up to remaining count; above five show one gold ticket and exact number. At zero show empty stars and moon. Announce “N prints left”. When unlimited remove column and gap. **Row 2:** Sticker Box (flex, box icon + label), mute and gear (56 square each), 8 gaps. Mute icon alternates speaker/slash with `aria-pressed`; gear uses muted ink and a flat face. Sticker Box opens a local three-column saved-thumbnail sheet with an empty possum hint, Save current and selectable saved previews. Reprints follow normal confirmation. Require confirmation before replacing unsaved work or deleting a save.
+## Three levels of emphasis
 
-**Modes:** grid `repeat(visibleCount,minmax(56px,1fr))`, gap 8 (66.8 each at reference). Stack 32 icon, gap 4, `--type-tab`. In order: pencil Draw `--draw`, peeling star Stickers `--stickers`, lens Camera `--camera`, ribbon Badges `--badges`, dice Play `--play`. Inactive surface with 6px accent stripe inside base. Current tab fills with accent, lifts `--lift` over `--time-pop` / `--ease-pop`, and shows a centered ink 20 × 4 marker above icon. `aria-current=page`. Switch on release; preserve drafts, stop camera tracks when leaving. Remove hidden modes and redistribute equally; if current disappears choose first available.
+1. **Hero.** Only `.btn--hero` gets `--stroke-hero`, `--shadow-hero`, pill radius, 28px icon and `--studio-type-action` (Fredoka 22). Set `--btn-edge` on the face or its ancestor. Press only the face with `--press-hero` and `--shadow-hero-down`. Green PRINT normally owns this treatment. Live Camera gives it to the blue shutter. Play gives it to mint Shuffle and uses a flat, green PRINT. In confirmation, only the final Print! or Save PNG gets depth. Empty or blocked states can have zero raised buttons.
+2. **Tools.** Borderless `--tool-face` circles or pills, or a flat mode fill for Add / Start. Within each choice group only the selected tool gets full accent, `--stroke-selected`, `--shadow-selected` and `translateY(var(--lift-selected))`. Use a check where space allows. Use `--stroke-soft` for inputs and dividers. White art tiles have no stroke or lift.
+3. **Quiet controls.** Default `.btn__face`: `--quiet-face`, `--ink-muted`, zero border/shadow/transform. Use `--quiet-feedback` on press. Undo, Clear, More, Box, Mute, gear, Back, Close and inactive tabs belong here. Disabled utilities stay transparent with muted icons; disabled PRINT uses the flat disabled pair. Reserve danger colour for deletion feedback and confirmation. No pulse or idle bounce.
 
-## Paper and action
+All hit areas ≥56 × 56, even for a 24px icon or 36px status face. Use native buttons, stationary hit boxes, visible 3px `--focus-ring` (inset inside rails), accessible names and distinct silhouettes. `aria-pressed` on Mute changes speaker/slash only. Never use colour, sound or reading as the sole cue. Keep local SVGs, Fredoka for labels, Nunito for instructions, Patrick Hand for hints; load local WOFF2 with swap. Respect reduced motion including flashes, retain real timers and numeric progress. Announce results once via polite status. Mute silences all optional audio.
 
-Center `.paper` at width `min(384px, available stage width, available stage height × 384 / H)` and aspect `384 / H` (measure padded content box via ResizeObserver). At reference, 400 rows gives 303.36 × 316. Canvas backing dimensions **384 × H**, independent of DPR. Convert pointer offsets using actual bounding rect ratios. Use white paper and black marks. For long strips offer a 56 magnifier in the tool rail to open a full-height editor with Fit/Width and a Hand pan tool; in Width use vertical scrolling, switch to Hand to scroll a drawing surface. Preserve position on return.
+## One header and one mode bar
 
-Apply `filter:var(--paper-shadow)` to wrapper. Absolute white `::before` and `::after` at bottom:100% and top:100%, full width, height `--paper-tear`, `mask:var(--paper-mask)`; rotate the upper one 180deg. Keep decorations, handles, placeholders, and hints outside exported pixels. Empty paper gets a centered faint 48px tool outline and short note, removed on first mark.
+Header, left to right: **36px mascot · printer · ticket count · flexible space · Sticker Box · Mute · parent gear**. No brand capsule or second row. Use `36px minmax(56px,104px) max-content 1fr repeat(3,56px)` with zero gap and shared gutters. Below 360 use a 56px printer icon with status glyph; 36 + 56 + 44 + 168 fits 304px. If count or text needs more room, move Mute into the Sticker Box sheet header and label that opener “Sticker Box and sound”. Keep the gear visible. Hide the passive ticket output entirely when unlimited; otherwise one gold ticket and exact count, moon at zero, announce “N prints left”. Use `BRAND.name` for visually hidden identity, accessible product labels and title, `BRAND.mascotName` for animal copy. Keep art free of lettering; retain square app icons on cream and 60% mascot width for maskable icons.
 
-Center floating PRINT (printer + `--type-hero`, green connected face/edge, pill, width min(256px,100%)) in its own action row. Empty disables with outline printer. Nonempty always opens confirmation, including Demo. During cooldown show clock, seconds remaining rounded up and a 44px circular remaining-time arc; no hardware action until expiry. Zero tickets takes precedence over cooldown: show sleeping possum (36 mascot plus moon and Zs) and “Nap time”. These states still allow viewing and saving. Re-evaluate limits on resume, midnight and confirmation.
+Printer is a small flat pill: icon with dot plus Connect, spinner, check, warning triangle or Demo/download. Tap Connect directly invokes filtered Bluetooth picker; cancel preserves work. Suppress repeat while connecting. Connected opens status with segmented battery (unknown `?`). Paper/lid warnings override ready and open Add paper / Close lid with Recheck. Keep technical details in settings. Sticker Box opens local three-column saves, empty possum hint, Save current and saved previews. Confirm before deleting or replacing unsaved work. Reprints use normal preview.
 
-## Tool trays, top to bottom
+Modes use equal `minmax(56px,1fr)` columns, 4px gaps, 28px icons over Fredoka 14 labels. Pencil Draw (coral), star Stickers (yellow), lens Camera (sky), ribbon Badges (lilac), dice Play (mint). Only `aria-current="page"` gets the selected treatment. Remove stripes and top markers. Switch on release, retain drafts, stop camera tracks on exit. Redistribute visible modes; fall back to first enabled if current is hidden.
 
-Use a surface tray with 26px top corners and 2px ink top border drawn inset. Each numbered line is one row; equal columns with 8 gaps unless called a rail. Extra choices scroll vertically within tray. Preserve active chip in view. Default to Draw, Short and Chunky on first visit.
+## The tray is the action bar
 
-### Draw
+Use the continuous cream desk, 12px side gutters (8 below 360), 4px gaps. Standard last row: `minmax(0,1fr) var(--studio-print-w)`; PRINT is 56 high, 156 wide at reference, 128 at 320. No floating row, empty band or overlay on artwork. Leave the same slot in place as content changes. Use compact icon + seconds or moon + “Nap time” for limited states. A valid draft always opens preview, including Demo. Empty disables PRINT. Zero tickets precedes cooldown; show sleeping possum and moon. Otherwise show 44px clock arc with seconds rounded up. Both allow preview and saving. Recheck on resume, local midnight and confirmation.
 
-1. Rail of six 56px square tools, 6px gaps: Thin, Chunky, Giant (6, 14, 26 black circles), stamp opens Stars/Dots picker, Eraser, magnifier. Use matching round brush widths in output dots, smooth continuous strokes, one undo entry per stroke.
-2. Undo, Redo, Hold to clear, Add sticker; disable unavailable history (30 edits). Clear fills a ring over 1.5s, cancels on release/leave/cancel/blur and is undoable. Add opens the sticker library, centers selection and offers Place before drawing over it.
-3. Short / Medium / Long paper silhouettes with 5 / 7.5 / 10 cm labels (400/600/800 rows). Hide over-cap lengths. Confirm any cropping before shortening.
+### Draw · two rows
 
-### Stickers
+1. Thin, Chunky (default), Giant, Eraser, Undo. Five equal cells, black dots 6 / 14 / 26 matching output widths. Round continuous strokes, one undo per stroke, 30 edits. Undo stays put when unavailable.
+2. More (ellipsis), quiet hold-to-clear bin, PRINT. Clear fills a ring over 1.5s, cancels on early release, leave, cancel, lost capture or blur and is undoable. Disable when empty.
 
-1. Add sticker opens library; Frame opens a rail of previews including None; magnifier at right. Start with library open on empty draft.
-2. Selection rail of 64px icon tiles: Bigger, Smaller (±15%), Rotate (15° clockwise), Flip (horizontal), Delete (danger-soft), Frame. Disable object actions without selection.
-3. Recent sticker thumbnails, 56 square; tap to add another. Tap blank to deselect. New art centered at 60% paper width, fit height. Tap topmost hit, drag, pinch around midpoint; constrain bounds, show dashed selection outside bitmap. Provide arrow nudges in selected object's Move sheet. Delete offers Undo.
+More opens one short sheet: Redo, Sticker, Stamp (Stars / Dots), Zoom, and paper silhouettes 5 / 7.5 / 10 cm (400 / 600 / 800 rows). Hide lengths above parent cap. Confirm cropping before shortening. Stamp replaces the selected dot until another tool is tapped; show its icon on More. Sticker opens the library, centers art and offers Place / Cancel before resuming drawing.
 
-Library sheet: sticky 56 category rail (dino, paw, rocket, car, wand, monster, apple, speech bubble for the eight scope groups); below, vertical three-column grid, 8 gaps, white square tiles, 8 padding, black line art. Tap places and closes. No network thumbnails.
+### Stickers · two rows, stable paper position
 
-### Camera
+1. Idle: yellow **Add Sticker** and up to three 56px recent stamps. Give Add the remaining space; at 320 show two recents. Each tap places one. With no recents, center Add alone. **Selected:** replace the entire row with Bigger, Smaller (±15%), Rotate (15° clockwise), Flip (horizontal), Delete with Undo. Five equal icon targets; no offscreen delete.
+2. Idle: Frame and PRINT. Frame sheet includes None, frame samples and Zoom. Selected: Move, Done and PRINT. Move opens directional nudges and Zoom. Done or tap blank deselects. Return focus to Add when selection is removed.
 
-Stage doubles as live filtered viewfinder, center-cropped to shot aspect. Show camera consent action before starting. On denial or missing camera show Choose photo using local file input. Keep photos in memory unless explicitly saved.
+Place at center at 60% paper width, fit height. Select topmost hit, drag or pinch around midpoint, constrain bounds; dashed selection stays outside bitmap. Library opens only on request. Keep all local categories including Aussie Friends in a sticky 56px rail, active category highlighted. Flat Close, three-column white art grid, 8px gaps, full accessible names; allow captions to wrap instead of truncating. Tap places and dismisses. No network thumbnails.
 
-1. Filter rail: Atkinson (default), Comic Ink, Halftone, Woodcut. Woodcut opens a brightness range in a 56px row below. Preview the same processing used for capture.
-2. Rail: Mirror, Big Head toggles, segmented 1 / 2 / 3 shot selector, Border. Divide final height among shots with 8-dot white separators. Show captured miniatures above current shot in paper order.
-3. Flip camera, central 80px circular shutter, Upload. For this mode increase tray height by 24 and last row to 80. On shutter lock options; overlay large 3, 2, 1 for one second each, single 80ms white veil at capture; repeat per shot with Cancel available. Replace live view with completed strip and shutter with Retake. Enable PRINT only for a complete strip.
+### Camera · state replaces controls
 
-### Badges
+- **Before consent:** zero tray height. On white paper show a 112px smiling possum, “Ready for a photo?”, flat blue Start Camera and quiet Pick Photo. Stack inside paper as needed. No filters, duplicate upload, shutter or PRINT. Request access only on Start. Denied or unavailable: explain briefly and keep local picker. Keep photos in memory unless explicitly saved.
+- **Live:** 144px = 6 + 56 + 4 + 72 + 6. First row: four picture samples, Atkinson (default), Comic Ink, Halftone, Woodcut. Second: Flip camera, centered 72px raised shutter, Effects. Effects sheet contains small-faced Mirror, Big Head, Strip 1/2/3, Border, Woodcut brightness when applicable, and Pick Photo. Preserve 56px targets. No third row. Center-crop to shot aspect; preview capture processing.
+- **Countdown:** lock choices, leave Cancel. Show 3, 2, 1 for one second each, 80ms white veil at capture. Repeat per shot. Divide output height with 8-dot white separators; show captured miniatures above live shot in order.
+- **Complete strip or imported photo:** one 68px tray: Retake / Replace, Effects, PRINT. Hide capture-only settings for imports. Stop tracks when no longer needed. Never enable printing for a partial strip.
 
-1. Frame rail, 80 × 56 samples: Stars, Cloud, Dino Chomp, Caution Stripes, Ribbon, Shield, Speech Bubble, This Belongs To.
-2. Full-width 56 text input, 24px type, 12 inset. On focus replace the frame row with the preset rail: KEEP OUT!, COOL!, SUPERSTAR, plus local symbol artwork. Keep input focus when tapping a preset; insert at caret. No autocorrect.
-3. Font rail showing Aa in Fredoka, Bangers, Patrick Hand and Silkscreen; corner star toggle opens sticker choice. Reserve corner area before fitting. Measure and shrink text to inner frame, wrap to two lines, flag overflow and block print instead of clipping.
+### Badges · two rows
 
-### Play
+1. Full-width 56px white text field, 24px type, 12px inset, no autocorrect. During typing replace the second row with a preset rail (KEEP OUT!, COOL!, SUPERSTAR, local symbols) and Done. Preserve focus on preset tap, insert at caret. Done or blur restores actions.
+2. Frame thumbnail, Aa font, star sticker, PRINT. At 390 the left group has 206px. Below 360 use 128px PRINT and 2px internal gaps (3 × 56 + 4 = 172). Each tool opens just its own picker. Keep all eight frames, Fredoka / Bangers / Patrick Hand / Silkscreen samples and corner sticker removal. Wait for fonts before rasterizing; disable missing faces. Reserve corner space, measure, shrink, wrap to two lines. Flag overflow and block print until fixed.
 
-1. Four equal icon tabs: Maze, Tic-Tac-Toe, Finish It, Dots (Dot-to-Dot & Mirror). Compact labels: Maze, X/O, Finish, Dots.
-2. Maze Easy 7×7 / Medium 11×11 / Hard 15×15 with start and goal pictures; X/O one or two stacked grids; Finish monster / chest / robot with blank drawing room; Dots 1–15 / 1–25 / Mirror grid.
-3. Full-width mint dice button **Shuffle New One!** Generate once on entry and on explicit changes; freeze the seed across preview, Back and print.
+### Play · two rows
 
-## Confirm and feed
+1. Four equal illustrated choices: Maze, X/O, Finish, Dots. One mint selection.
+2. Current option with chevron, raised dice Shuffle, flat green PRINT. At narrow widths use a dice icon with accessible name “Shuffle New One!” and compact option text. Open only the current activity's options: Maze Easy 7×7 / Medium 11×11 / Hard 15×15 with start/goal pictures; X/O one or two stacked grids; Finish monster / chest / robot with drawing space; Dots 1–15 / 1–25 / Mirror grid. Generate once on entry and explicit changes only. Freeze seed across preview, Back and print.
 
-Open sheet with heading “Ready?” and size pill `~6.5 cm` (format actual rows / 80 to one decimal; exclude tear feed). Center frozen final 1-bit bitmap, 384 dots wide at source, fit width up to 384 CSS px, 16 vertical padding for teeth and shadow, scroll long paper vertically. Use pixelated rendering and offer 1:1 inspection. Send the same bytes shown, no rerender. Footer: 56 Back and green 64 Print! in 1:2 columns. In Demo show Save PNG as primary, Connect separately if supported. Save opaque 384 × H PNG locally, without spending tickets.
+## Sheets, confirmation and grown-ups
 
-When blocked, replace hardware action with reconnect, warning remedy or countdown. At zero show 112 sleeping mascot, **Printer is taking a nap!** and “Ask a grown-up for more tickets”; keep Back and Save PNG. On confirm recheck state and lock synchronously before async work. Disable repeat, dismissal and navigation; show moving paper above a 16px rounded progress track filled by `onProgress`, accessible percent. Success: update tickets and cooldown once, checkmark and Done. Failure: retain frozen preview, explain remedy, unlock Back, require explicit confirmation for retry; never automatically resend.
+Use one native modal at a time, `--scrim`, surface, 32px top corners, sheet shadow, no ink rim. Max 520px wide and 92% safe height. Pin title/close and actions, scroll middle. Focus heading, contain focus, restore opener or its logical replacement. Back/Escape dismisses unless sending. Destructive prompts default to Cancel. Use quiet Back and 1:1, plain size metadata and a single final action in preview. Keep parent choices flat with a checked selection, thin group dividers and flat Done. Use a 3 × 2 daily limit grid to avoid an orphaned 20.
 
-## Grown-ups
+**Ready?** Show length as rows / 80 to one decimal cm excluding tear feed. Center the frozen 384-dot 1-bit bitmap, fit width, pixelated, 16px vertical clearance, scroll long paper, allow 1:1. Send exactly those bytes. Footer Back 56 and Print! 64 in 1:2 columns. Demo: Save PNG and separate Connect if supported. Opaque 384 × H local PNG costs no tickets. Show reconnect, remedy or countdown when blocked. At zero: 112px sleeping mascot, “Printer is taking a nap!”, “Ask a grown-up for more tickets”, Back and Save PNG.
 
-Hold gear continuously for 3 seconds. Draw a 48px diameter 4px stroke ring clockwise from noon using elapsed time. Cancel on early release, leave, pointer cancellation, lost capture or blur. Support Space/Enter hold without key-repeat resets. At completion suppress trailing click; open multiplication dialog with fresh factors 2–9, 30px question, numeric input, Cancel and Unlock. Wrong answer clears field and offers retry; no settings visible until correct. Closing drawer relocks.
+Recheck all limits and printer state at confirmation. Lock synchronously before async work, prevent repeat, dismissal and navigation. Drive 16px progress track and accessible percent from `onProgress`. Success updates tickets and cooldown once, shows check and Done. Failure retains preview, explains remedy and requires explicit retry. Never automatically resend.
 
-Drawer: title “Grown-ups”, Done at right. Single column, 16px Nunito labels, 8px label/control gap, 20 between groups, thin `--line` separators. Use wrapping choice chips and 56-high controls. Persist changes locally and immediately reflect limits. In order:
+**Parent lock:** hold the header gear continuously for 3s. Show clockwise elapsed ring from noon (48px diameter, 4px stroke). Cancel on early release, leave, pointer cancellation, lost capture or blur. Support Space/Enter hold without repeat resets. Suppress trailing click. Fresh multiplication factors 2–9, 30px question, numeric input, Cancel and Unlock. Wrong answer clears input for retry. No settings until correct. Relock on close.
+
+Persist locally and apply immediately. Preserve all groups:
 
 1. Daily limit Off / 3 / 5 / 10 / 15 / 20, remaining count, +5 Bonus Tickets when enabled, local midnight reset hint.
-2. Cooldown Off / 10s / 30s / 60s. Max length 50 / 75 / 100 / 130 mm (400 / 600 / 800 / 1040 rows). Flag existing oversized drafts before resize; preserve original until accepted.
-3. Density slider 1–8 step 1, current value (default 6), Test Strip using current density and standard confirmation. Tear feed margin in dots, default 40, show equivalent mm, constrain to engine limits.
-4. Five labelled visibility switches, keep at least one enabled. Stop camera when hidden.
-5. Printer model select default Phomemo T02, Auto and engine-supported models. BLE diagnostics: connection, battery, firmware, paper/cover, reconnect and last error; display unknown values as unavailable.
-6. Separate red Clear saved data and Reset settings actions, each with explicit scope and second confirmation, Cancel focused.
+2. Cooldown Off / 10s / 30s / 60s. Maximum 50 / 75 / 100 / 130 mm (400 / 600 / 800 / 1040 rows). Flag oversized drafts; preserve original until resize accepted.
+3. Density 1–8 (default 6), Test Strip with current density and normal confirmation. Tear feed in dots, default 40, equivalent mm, engine bounds.
+4. Five visibility switches, at least one enabled. Stop camera when hidden.
+5. Printer model (Phomemo T02 default, Auto, engine-supported models), connection, battery, firmware, paper/cover, reconnect and last error. Mark unknowns unavailable.
+6. Separate Clear saved data and Reset settings actions, each with scope and second confirmation.
 
-## DOM contract
+## DOM and CSS migration checklist
 
-Lowercase blocks, `block__part`, `block--variant`; use `data-mode` for routing, `data-state` for mutually exclusive states, `data-action` for events. Style selection from ARIA. Keep browser semantics; no clickable divs. Mount one active mode and one active sheet. Skeleton (repeat buttons with the same face wrapper):
-
-```html
-<div class="viewport">
-  <div class="board" data-mode="draw">
-    <header class="topbar">
-      <div class="topbar__row">
-        <div class="brand"><img src="./assets/icons/mascot.svg" alt=""><span data-brand-name></span></div>
-        <button class="btn printer" data-action="connect" data-state="disconnected"><span class="btn__face">Connect</span></button>
-        <output class="tickets"></output>
-      </div>
-      <div class="topbar__row topbar__row--tools"><!-- box, mute, parent --></div>
-    </header>
-    <main class="workspace">
-      <section class="stage" aria-label="Paper">
-        <div class="paper"><canvas width="384" height="400"></canvas></div>
-        <div class="stage__overlay"></div>
-      </section>
-      <section class="tray" aria-label="Drawing tools">
-        <div class="tray__row"></div><div class="tray__row rail"></div><div class="tray__row"></div>
-      </section>
-    </main>
-    <div class="action"><button class="btn btn--print" data-action="preview" disabled><span class="btn__face">PRINT</span></button></div>
-    <nav class="modes" aria-label="Create"><!-- .btn.mode[data-mode] --></nav>
-    <div class="toast" role="status"></div>
-  </div>
-</div>
-<dialog class="sheet sheet--preview" aria-labelledby="sheet-title">
-  <header class="sheet__head"><h2 id="sheet-title">Ready?</h2></header>
-  <div class="sheet__body"><!-- .paper or settings groups --></div>
-  <footer class="sheet__actions"></footer>
-</dialog>
-```
-
-Check 320 × 568, 390 × 844 and 768 × 1024 with insets, keyboard, longer brand, reduced motion and offline reload. Verify reachable rail ends, intact paper edges, no page overflow, 56px targets, and that overlays never enter PNG or printer bytes.
+- Keep `.viewport > .board[data-mode]` and existing `data-action` hooks. Set board rows to `var(--studio-header-h) minmax(0,1fr) var(--studio-nav-h)`. Merge `.topbar__row--tools` into the first row. Retire compact-header toggle, old unlimited grid and printer pulse. Keep one live status region.
+- `.workspace` rows: `minmax(0,1fr) var(--tray-h)`. Set `--tray-h` on workspace by state: `--studio-tray-two` normally, `0px` consent, `--studio-tray-live` live, `--studio-tray-one` complete. Remove 208/216 mode overrides. Move the **same** `.action > .btn--print` inside the last `.tray__row`, remove its background/padding/64px minimum and old board slot. Hide absent actions with `hidden` or unmount; no focusable ghosts. Keep logical focus when replacing rows.
+- Replace tray scroll, negative rail margins, shadow padding and ink lip with `--studio-pad`, `--studio-gap`, `--studio-row-h`. Reset `.sticker-tool`, `.mode`, `.segmented__btn` and `.btn--shutter` minima to match their rows. Size shutter with `--studio-shutter`. Scope old global active and selected rules to hero and tool variants respectively. Remove raised overrides on mute, chips, gallery tiles, tabs and dialog controls. Keep focus styling independent of selection.
+- Use horizontal snap rails only in pickers and presets; show a partial next item, scroll focused choices into view and make the last reachable. No whole-page horizontal scroll. Below 312px wrap tabs and permit tool rows to grow. Replace old 740/600/460 height overrides: when the stage would fall below 236px, allow one vertical workspace scroller with 236px minimum stage. With keyboard or enlarged text, let the board scroll, grow rows, reveal field and restore position on blur.
+- Verify 320 × 568, 390 × 844 and 768 × 1024 with safe insets, long brand, unlimited/zero tickets, keyboard, reduced motion and offline reload. Compare the eight review states plus idle Stickers, live Camera and denied permission. Check no clipped actions, no paper jump on selection, one raised action maximum, intact draft and parent gates, and identical preview/export pixels.

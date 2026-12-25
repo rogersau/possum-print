@@ -1,15 +1,20 @@
 /**
- * Name Badges & Signs Mode for Possum Print
+ * Name Badges & Signs Mode for Possum Print (v2)
  *
- * Implements Astra's Badges spec:
- * - Crisp 384x320 (or 384x384 for shield / possum-ears) thermal badge canvas
- * - Row 1: 80x56 frame sample rail — swaps seamlessly to Kid Preset Rail when text input focuses
- *   (tapping presets inserts at caret without blurring input or closing mobile keyboard!)
- * - Row 2: Full-width 56px 24px-font text input (max 40 chars, no autocorrect/spellcheck)
- *   with `.board--keyboard` mobile keyboard scroll fallback
- * - Row 3: Bundled offline font rail (Fredoka, Bangers, Patrick Hand, Silkscreen) +
- *   Corner Sticker toggle (opens Sticker Library, reserves corner space before text fit)
- * - Smart multi-line auto-fit (64px down to 18px) with crisp B&W symbol artwork & overflow guard
+ * Implements Astra's v2 3-button, 2-row Badges spec:
+ * - Row 1: Full-width 56px white `.badge-input` (24px type, 12px inset, no autocorrect/spellcheck)
+ * - Row 2 (idle — `.tray__row--action`):
+ *     Left group (`.tray__left--badges`): 3 crisp 56px `.btn.btn--tool` buttons:
+ *       1. Frame (live mini SVG preview -> opens Pick a Frame picker sheet)
+ *       2. Font (live `Aa` in selected font -> opens Pick a Font picker sheet)
+ *       3. Sticker (star-outline or active mini sticker thumb -> opens Sticker Library with None/clear)
+ *     Right slot: shared `ctx.printBtn` (raised hero)
+ * - Row 2 (while typing — input focused):
+ *     Horizontal `.rail` of kid preset chips (`KEEP OUT!`, `COOL!`, `SUPERSTAR`,
+ *     `DO NOT TOUCH`, `MY STUFF`, `★`, `♥`, `⚡`) + quiet Done button.
+ *     Tapping presets preserves focus and inserts at caret; Done or blur restores Row 2.
+ * - Preserves smart 64px→18px auto-fit, 2–3 line wrapping, crisp B&W vector symbols,
+ *   corner-space reservation, font-loading guard, and overflow print blocker.
  */
 
 import { FRAMES, getFrameById, drawFrameOnCanvas } from '../content/frames.js';
@@ -56,6 +61,7 @@ const BADGE_FONTS = Object.freeze([
     cssFamily: "'Fredoka', ui-rounded, 'Trebuchet MS', system-ui, sans-serif",
     weight: 700,
     lineHeightRatio: 1.18,
+    sampleSize: '1.3125rem',
   },
   {
     id: 'bangers',
@@ -64,6 +70,7 @@ const BADGE_FONTS = Object.freeze([
     cssFamily: "'Bangers', Impact, fantasy, sans-serif",
     weight: 400,
     lineHeightRatio: 1.15,
+    sampleSize: '1.5rem',
   },
   {
     id: 'patrick',
@@ -72,6 +79,7 @@ const BADGE_FONTS = Object.freeze([
     cssFamily: "'Patrick Hand', 'Segoe Print', cursive, sans-serif",
     weight: 400,
     lineHeightRatio: 1.16,
+    sampleSize: '1.4375rem',
   },
   {
     id: 'silkscreen',
@@ -80,6 +88,7 @@ const BADGE_FONTS = Object.freeze([
     cssFamily: "'Silkscreen', ui-monospace, monospace",
     weight: 400,
     lineHeightRatio: 1.24,
+    sampleSize: '1rem',
   },
 ]);
 
@@ -101,54 +110,72 @@ function getFontById(id) {
   return BADGE_FONTS.find((f) => f.id === id) || BADGE_FONTS[0];
 }
 
+/**
+ * Constrain inline frame or sticker SVG markup cleanly inside small button thumbs.
+ */
+function resizeSvgMarkup(svgMarkup, sizePx) {
+  if (!svgMarkup) return '';
+  return svgMarkup.replace(/<svg\b([^>]*)>/, (_, attrs) => {
+    const cleaned = attrs
+      .replace(/\bwidth="[^"]*"/g, '')
+      .replace(/\bheight="[^"]*"/g, '')
+      .replace(/\bstyle="[^"]*"/g, '');
+    return (
+      `<svg${cleaned} width="${sizePx}" height="${sizePx}" ` +
+      `style="width:${sizePx}px;height:${sizePx}px;flex:0 0 auto;pointer-events:none;" ` +
+      `aria-hidden="true" focusable="false">`
+    );
+  });
+}
+
 // --- Pure B&W Local Vector Symbols (★, ♥, ⚡) so symbols never turn into color emoji ---
 
-function drawVectorSymbol(ctx, ch, cx, cy, size) {
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.fillStyle = '#000000';
-  ctx.strokeStyle = '#000000';
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
+function drawVectorSymbol(cctx, ch, cx, cy, size) {
+  cctx.save();
+  cctx.translate(cx, cy);
+  cctx.fillStyle = '#000000';
+  cctx.strokeStyle = '#000000';
+  cctx.lineJoin = 'round';
+  cctx.lineCap = 'round';
 
   if (ch === '★') {
     const outerR = size * 0.48;
     const innerR = size * 0.21;
-    ctx.beginPath();
+    cctx.beginPath();
     for (let i = 0; i < 10; i++) {
       const r = i % 2 === 0 ? outerR : innerR;
       const a = (Math.PI * i) / 5 - Math.PI / 2;
       const x = Math.cos(a) * r;
       const y = Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      if (i === 0) cctx.moveTo(x, y);
+      else cctx.lineTo(x, y);
     }
-    ctx.closePath();
-    ctx.fill();
+    cctx.closePath();
+    cctx.fill();
   } else if (ch === '♥') {
     const s = size * 0.44;
-    ctx.beginPath();
-    ctx.moveTo(0, s * 0.92);
-    ctx.bezierCurveTo(-s * 1.15, s * 0.25, -s * 1.1, -s * 0.78, -s * 0.48, -s * 0.82);
-    ctx.bezierCurveTo(-s * 0.14, -s * 0.84, 0, -s * 0.52, 0, -s * 0.36);
-    ctx.bezierCurveTo(0, -s * 0.52, s * 0.14, -s * 0.84, s * 0.48, -s * 0.82);
-    ctx.bezierCurveTo(s * 1.1, -s * 0.78, s * 1.15, s * 0.25, 0, s * 0.92);
-    ctx.closePath();
-    ctx.fill();
+    cctx.beginPath();
+    cctx.moveTo(0, s * 0.92);
+    cctx.bezierCurveTo(-s * 1.15, s * 0.25, -s * 1.1, -s * 0.78, -s * 0.48, -s * 0.82);
+    cctx.bezierCurveTo(-s * 0.14, -s * 0.84, 0, -s * 0.52, 0, -s * 0.36);
+    cctx.bezierCurveTo(0, -s * 0.52, s * 0.14, -s * 0.84, s * 0.48, -s * 0.82);
+    cctx.bezierCurveTo(s * 1.1, -s * 0.78, s * 1.15, s * 0.25, 0, s * 0.92);
+    cctx.closePath();
+    cctx.fill();
   } else if (ch === '⚡') {
     const s = size * 0.48;
-    ctx.beginPath();
-    ctx.moveTo(s * 0.16, -s);
-    ctx.lineTo(-s * 0.54, s * 0.08);
-    ctx.lineTo(-s * 0.04, s * 0.08);
-    ctx.lineTo(-s * 0.2, s);
-    ctx.lineTo(s * 0.54, -s * 0.12);
-    ctx.lineTo(s * 0.04, -s * 0.12);
-    ctx.closePath();
-    ctx.fill();
+    cctx.beginPath();
+    cctx.moveTo(s * 0.16, -s);
+    cctx.lineTo(-s * 0.54, s * 0.08);
+    cctx.lineTo(-s * 0.04, s * 0.08);
+    cctx.lineTo(-s * 0.2, s);
+    cctx.lineTo(s * 0.54, -s * 0.12);
+    cctx.lineTo(s * 0.04, -s * 0.12);
+    cctx.closePath();
+    cctx.fill();
   }
 
-  ctx.restore();
+  cctx.restore();
 }
 
 /**
@@ -172,14 +199,14 @@ function tokenizeLine(line) {
   return tokens;
 }
 
-function measureTokenizedWidth(ctx, line, fontSize) {
+function measureTokenizedWidth(cctx, line, fontSize) {
   const tokens = tokenizeLine(line);
   let total = 0;
   for (const tok of tokens) {
     if (tok.type === 'symbol') {
       total += fontSize * 0.92;
     } else {
-      const m = ctx.measureText(tok.value);
+      const m = cctx.measureText(tok.value);
       const bboxW =
         typeof m.actualBoundingBoxLeft === 'number' && typeof m.actualBoundingBoxRight === 'number'
           ? m.actualBoundingBoxLeft + m.actualBoundingBoxRight
@@ -190,34 +217,34 @@ function measureTokenizedWidth(ctx, line, fontSize) {
   return total;
 }
 
-function drawTokenizedLine(ctx, line, cx, cy, fontSize) {
+function drawTokenizedLine(cctx, line, cx, cy, fontSize) {
   const tokens = tokenizeLine(line);
   if (tokens.length === 1 && tokens[0].type === 'text') {
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(line, cx, cy);
+    cctx.textAlign = 'center';
+    cctx.textBaseline = 'middle';
+    cctx.fillText(line, cx, cy);
     return;
   }
 
   let advanceTotal = 0;
   const advances = tokens.map((tok) => {
-    const w = tok.type === 'symbol' ? fontSize * 0.92 : ctx.measureText(tok.value).width;
+    const w = tok.type === 'symbol' ? fontSize * 0.92 : cctx.measureText(tok.value).width;
     advanceTotal += w;
     return w;
   });
 
   let cursorX = cx - advanceTotal / 2;
 
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
+  cctx.textAlign = 'left';
+  cctx.textBaseline = 'middle';
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
     const w = advances[i];
     if (tok.type === 'symbol') {
-      drawVectorSymbol(ctx, tok.value, cursorX + w / 2, cy, fontSize);
+      drawVectorSymbol(cctx, tok.value, cursorX + w / 2, cy, fontSize);
     } else {
-      ctx.fillText(tok.value, cursorX, cy);
+      cctx.fillText(tok.value, cursorX, cy);
     }
     cursorX += w;
   }
@@ -226,17 +253,17 @@ function drawTokenizedLine(ctx, line, cx, cy, fontSize) {
 /**
  * Wrap words cleanly into at most `maxLines` lines, refusing mid-word clipping.
  */
-function wrapWords(ctx, words, maxWidth, fontSize, maxLines) {
+function wrapWords(cctx, words, maxWidth, fontSize, maxLines) {
   const lines = [];
   let current = '';
 
   for (const word of words) {
-    if (measureTokenizedWidth(ctx, word, fontSize) > maxWidth) {
+    if (measureTokenizedWidth(cctx, word, fontSize) > maxWidth) {
       return null;
     }
 
     const candidate = current ? `${current} ${word}` : word;
-    if (measureTokenizedWidth(ctx, candidate, fontSize) <= maxWidth) {
+    if (measureTokenizedWidth(cctx, candidate, fontSize) <= maxWidth) {
       current = candidate;
     } else {
       if (current) lines.push(current);
@@ -257,8 +284,8 @@ function wrapWords(ctx, words, maxWidth, fontSize, maxLines) {
     for (let i = 1; i < words.length; i++) {
       const a = words.slice(0, i).join(' ');
       const b = words.slice(i).join(' ');
-      const wa = measureTokenizedWidth(ctx, a, fontSize);
-      const wb = measureTokenizedWidth(ctx, b, fontSize);
+      const wa = measureTokenizedWidth(cctx, a, fontSize);
+      const wb = measureTokenizedWidth(cctx, b, fontSize);
       if (wa <= maxWidth && wb <= maxWidth) {
         const diff = Math.abs(wa - wb);
         if (diff < bestDiff) {
@@ -285,6 +312,11 @@ export function createBadgesMode(ctx) {
     canvasEl,
     overlayEl,
     trayEl,
+    printBtn,
+    setTrayState,
+    setPrintHero,
+    openPickerSheet,
+    closePickerSheet,
     getSettings,
     onStateChange,
     onToast,
@@ -300,17 +332,29 @@ export function createBadgesMode(ctx) {
   let cornerStickerImg = null;
   let hasOverflow = false;
 
+  // Font availability tracking (disable missing faces per spec)
+  const fontAvailability = {
+    fredoka: true,
+    bangers: true,
+    patrick: true,
+    silkscreen: true,
+  };
+
   // UI lifecycle state
   let mounted = false;
   let inputFocused = false;
   let blurTimerId = 0;
   let stickerLoadId = 0;
   let savedScrollTop = 0;
+  let activeSheet = null; // 'frame' | 'font' | null
+  let renderedRow2Mode = null; // 'idle' | 'typing' | null
 
-  // DOM refs kept stable while mounted so typing NEVER loses focus or caret!
-  let row1El = null;
+  // DOM refs kept stable while mounted so typing NEVER drops caret and sheets restore focus!
   let inputEl = null;
-  let row3El = null;
+  let row2El = null;
+  let frameBtnEl = null;
+  let fontBtnEl = null;
+  let stickerBtnEl = null;
 
   function getBadgeHeight() {
     const settings = getSettings?.() || {};
@@ -327,6 +371,12 @@ export function createBadgesMode(ctx) {
     }
     paperEl?.style.setProperty('--paper-rows', String(h));
     fitPaper?.(h);
+  }
+
+  function detachPrintBtn() {
+    if (printBtn && trayEl && trayEl.contains(printBtn)) {
+      printBtn.remove();
+    }
   }
 
   /**
@@ -367,8 +417,7 @@ export function createBadgesMode(ctx) {
         };
         textRect.h = Math.max(48, stickerRect.y - textRect.y - 6);
       } else {
-        // Rectangular / cloud / dino-chomp / speech / possum-ears / belongs-to:
-        // tuck crisp corner sticker cleanly in bottom-right & reserve right column
+        // Tuck crisp corner sticker cleanly in bottom-right & reserve right column
         const sx = Math.round(safeRight - stickerSize + 2);
         const sy = Math.round(safeBottom - stickerSize + 2);
         stickerRect = { x: sx, y: sy, size: stickerSize };
@@ -494,7 +543,13 @@ export function createBadgesMode(ctx) {
       const centerX = textRect.x + textRect.w / 2;
 
       for (let i = 0; i < layout.lines.length; i++) {
-        drawTokenizedLine(cctx, layout.lines[i], centerX, startY + i * layout.lineHeight, layout.fontSize);
+        drawTokenizedLine(
+          cctx,
+          layout.lines[i],
+          centerX,
+          startY + i * layout.lineHeight,
+          layout.fontSize
+        );
       }
 
       cctx.restore();
@@ -569,7 +624,7 @@ export function createBadgesMode(ctx) {
         playStamp();
         if (mounted) {
           renderStage();
-          renderRow3();
+          syncIdleToolButtons();
         }
       })
       .catch(() => {
@@ -580,7 +635,7 @@ export function createBadgesMode(ctx) {
         onToast?.('Could not load that sticker.');
         if (mounted) {
           renderStage();
-          renderRow3();
+          syncIdleToolButtons();
         }
       });
   }
@@ -591,7 +646,7 @@ export function createBadgesMode(ctx) {
     cornerStickerImg = null;
     playPop();
     renderStage();
-    renderRow3();
+    syncIdleToolButtons();
   }
 
   function handleOpenCornerSticker() {
@@ -608,19 +663,130 @@ export function createBadgesMode(ctx) {
       applyCornerSticker(picked);
     };
 
+    const libOpts = {
+      title: 'Corner Sticker',
+      allowNone: Boolean(cornerStickerId),
+      onClear: () => clearCornerSticker(),
+    };
+
     try {
-      const maybePromise = openStickerLibrary(onPick);
+      const maybePromise = openStickerLibrary(onPick, libOpts);
       if (maybePromise && typeof maybePromise.then === 'function') {
         maybePromise.then(onPick).catch(() => {});
       }
     } catch {
-      // Fallback if caller expects an options object `{ onSelect }`
       try {
-        openStickerLibrary({ onSelect: onPick });
+        openStickerLibrary({ onSelect: onPick, ...libOpts });
       } catch {
         onToast?.('Could not open sticker library.');
       }
     }
+  }
+
+  // --- Frame & Font Picker Bottom Sheets ---
+
+  function openFramePicker() {
+    if (!mounted || typeof openPickerSheet !== 'function') return;
+    playPop();
+    activeSheet = 'frame';
+
+    openPickerSheet({
+      title: 'Pick a Frame',
+      renderBody(bodyEl, close) {
+        bodyEl.innerHTML = '';
+
+        const grid = document.createElement('div');
+        grid.className = 'picker-grid picker-grid--3';
+        grid.setAttribute('role', 'group');
+        grid.setAttribute('aria-label', 'Badge frames');
+
+        for (const frame of getOrderedFrames()) {
+          const selected = frameId === frame.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn--tool frame-chip';
+          btn.dataset.action = 'select-frame';
+          btn.dataset.frame = frame.id;
+          btn.setAttribute('aria-pressed', String(selected));
+          btn.setAttribute('aria-label', frame.name);
+          btn.innerHTML =
+            `<span class="btn__face">` +
+              `${resizeSvgMarkup(frame.previewSvg, 44)}` +
+              `<span class="frame-chip__name">${frame.name}</span>` +
+            `</span>`;
+          btn.addEventListener('click', () => {
+            playPop();
+            frameId = frame.id;
+            syncIdleToolButtons();
+            renderStage();
+            close();
+          });
+          grid.appendChild(btn);
+        }
+
+        bodyEl.appendChild(grid);
+      },
+      onClose() {
+        activeSheet = null;
+      },
+    });
+  }
+
+  function openFontPicker() {
+    if (!mounted || typeof openPickerSheet !== 'function') return;
+    playPop();
+    activeSheet = 'font';
+
+    openPickerSheet({
+      title: 'Pick a Font',
+      renderBody(bodyEl, close) {
+        bodyEl.innerHTML = '';
+
+        const grid = document.createElement('div');
+        grid.className = 'picker-grid picker-grid--2';
+        grid.setAttribute('role', 'group');
+        grid.setAttribute('aria-label', 'Badge fonts');
+
+        for (const f of BADGE_FONTS) {
+          const selected = fontId === f.id;
+          const available = fontAvailability[f.id] !== false;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn--tool font-chip';
+          btn.dataset.action = 'select-font';
+          btn.dataset.font = f.id;
+          btn.disabled = !available;
+          btn.setAttribute('aria-pressed', String(selected));
+          btn.setAttribute(
+            'aria-label',
+            available ? `${f.label} font` : `${f.label} font (unavailable)`
+          );
+          btn.innerHTML =
+            `<span class="btn__face" style="flex-direction:column;gap:4px;padding:12px 8px;">` +
+              `<span style="font-family:${f.cssFamily};font-weight:${f.weight};font-size:${f.sampleSize};line-height:1.15;">Aa</span>` +
+              `<span style="font:var(--type-tab);display:inline-flex;align-items:center;gap:4px;">` +
+                `<span class="chip__check" aria-hidden="true">${icon('check', 16)}</span>` +
+                `<span>${f.label}</span>` +
+              `</span>` +
+            `</span>`;
+          btn.addEventListener('click', () => {
+            if (!available) return;
+            playPop();
+            fontId = f.id;
+            syncIdleToolButtons();
+            renderStage();
+            ensureFontsLoaded();
+            close();
+          });
+          grid.appendChild(btn);
+        }
+
+        bodyEl.appendChild(grid);
+      },
+      onClose() {
+        activeSheet = null;
+      },
+    });
   }
 
   // --- Preset Insertion at Caret (Preserves Focus & Keyboard!) ---
@@ -677,28 +843,92 @@ export function createBadgesMode(ctx) {
     }
   }
 
-  // --- Tray Row Renderers (Keep Row 2 Input Mounted so Caret Never Drops!) ---
+  // --- Row 2 Renderers (Keep Row 1 Input Mounted & Preserve Button Identity for Focus!) ---
 
-  function renderRow1() {
-    if (!row1El || !mounted) return;
-    row1El.innerHTML = '';
+  function syncIdleToolButtons() {
+    if (renderedRow2Mode !== 'idle') return;
 
-    if (inputFocused) {
-      // Kid Preset Rail while typing!
-      row1El.className = 'tray__row rail';
-      row1El.setAttribute('aria-label', 'Quick sign presets');
+    if (frameBtnEl) {
+      const frame = getFrameById(frameId);
+      frameBtnEl.setAttribute('aria-label', `Frame: ${frame.name}`);
+      frameBtnEl.title = `Frame: ${frame.name}`;
+      frameBtnEl.innerHTML =
+        `<span class="btn__face">` +
+          `<span class="badge-tool__preview" style="width:34px;height:34px;" aria-hidden="true">` +
+            `${resizeSvgMarkup(frame.previewSvg, 34)}` +
+          `</span>` +
+        `</span>`;
+    }
+
+    if (fontBtnEl) {
+      const fontDef = getFontById(fontId);
+      fontBtnEl.dataset.font = fontDef.id;
+      fontBtnEl.setAttribute('aria-label', `Font: ${fontDef.label}`);
+      fontBtnEl.title = `Font: ${fontDef.label}`;
+      fontBtnEl.innerHTML =
+        `<span class="btn__face">` +
+          `<span style="font-family:${fontDef.cssFamily};font-weight:${fontDef.weight};font-size:${fontDef.sampleSize};line-height:1;">Aa</span>` +
+        `</span>`;
+    }
+
+    if (stickerBtnEl) {
+      const activeSticker = cornerStickerId ? getStickerById(cornerStickerId) : null;
+      const hasSticker = Boolean(activeSticker);
+      stickerBtnEl.setAttribute('aria-pressed', String(hasSticker));
+      stickerBtnEl.setAttribute(
+        'aria-label',
+        hasSticker
+          ? `Corner sticker: ${activeSticker.name} (tap to change or remove)`
+          : 'Add corner sticker'
+      );
+      stickerBtnEl.title = hasSticker ? `Sticker: ${activeSticker.name}` : 'Add corner sticker';
+      stickerBtnEl.innerHTML = hasSticker
+        ? `<span class="btn__face"><span class="badge-tool__preview" style="width:34px;height:34px;" aria-hidden="true">${resizeSvgMarkup(activeSticker.svg, 34)}</span></span>`
+        : `<span class="btn__face">${icon('star-outline', 24)}</span>`;
+    }
+  }
+
+  function renderRow2() {
+    if (!row2El || !mounted) return;
+
+    const targetMode = inputFocused ? 'typing' : 'idle';
+    if (targetMode === renderedRow2Mode) {
+      if (targetMode === 'idle') syncIdleToolButtons();
+      return;
+    }
+
+    detachPrintBtn();
+    row2El.innerHTML = '';
+    row2El.style.cssText = '';
+    frameBtnEl = null;
+    fontBtnEl = null;
+    stickerBtnEl = null;
+    renderedRow2Mode = targetMode;
+
+    if (targetMode === 'typing') {
+      // Typing Row 2: Horizontal Preset Rail + quiet Done button pinned right
+      row2El.className = 'tray__row tray__row--presets';
+
+      const railEl = document.createElement('div');
+      railEl.className = 'rail rail--presets';
+      railEl.setAttribute('role', 'group');
+      railEl.setAttribute('aria-label', 'Quick sign presets');
+
+      railEl.addEventListener('mousedown', (e) => {
+        if (e.target === railEl) e.preventDefault();
+      });
 
       for (const preset of KID_PRESETS) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'btn chip preset-chip';
+        btn.className = 'btn btn--tool chip preset-chip';
         btn.dataset.action = 'insert-preset';
         if (preset.ariaLabel) {
           btn.setAttribute('aria-label', `Insert ${preset.ariaLabel}`);
         }
         btn.innerHTML = `<span class="btn__face"><span>${preset.label}</span></span>`;
 
-        // Prevent mouse blur without blocking native touch horizontal rail scrolling!
+        // Prevent desktop focus blur without blocking native touch rail scrolling
         btn.addEventListener('pointerdown', (e) => {
           if (e.pointerType !== 'touch') e.preventDefault();
         });
@@ -711,117 +941,79 @@ export function createBadgesMode(ctx) {
           insertPresetAtCaret(preset);
         });
 
-        row1El.appendChild(btn);
+        railEl.appendChild(btn);
       }
+
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'btn btn--done';
+      doneBtn.dataset.action = 'badge-done';
+      doneBtn.innerHTML = '<span class="btn__face"><span>Done</span></span>';
+      doneBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+      });
+      doneBtn.addEventListener('click', () => {
+        playPop();
+        clearTimeout(blurTimerId);
+        inputFocused = false;
+        setKeyboardMode(false);
+        inputEl?.blur();
+        renderRow2();
+      });
+
+      row2El.append(railEl, doneBtn);
       return;
     }
 
-    // Standard Frame Rail (80x56 SVG frame previews)
-    row1El.className = 'tray__row rail rail--frames';
-    row1El.setAttribute('aria-label', 'Badge frames');
+    // Idle Row 2: [ Frame | Font | Sticker ] + PRINT
+    row2El.className = 'tray__row tray__row--action';
 
-    for (const frame of getOrderedFrames()) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn frame-chip';
-      btn.dataset.action = 'select-frame';
-      btn.dataset.frame = frame.id;
-      btn.setAttribute('aria-pressed', String(frameId === frame.id));
-      btn.setAttribute('aria-label', frame.name);
-      btn.title = frame.name;
-      btn.innerHTML = `<span class="btn__face">${frame.previewSvg}</span>`;
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'tray__left tray__left--badges';
+    leftGroup.setAttribute('role', 'group');
+    leftGroup.setAttribute('aria-label', 'Badge style');
 
-      btn.addEventListener('click', () => {
-        playPop();
-        frameId = frame.id;
-        renderRow1();
-        renderStage();
-      });
+    frameBtnEl = document.createElement('button');
+    frameBtnEl.type = 'button';
+    frameBtnEl.className = 'btn btn--tool btn--icon badge-tool';
+    frameBtnEl.dataset.action = 'pick-frame';
+    frameBtnEl.setAttribute('aria-haspopup', 'dialog');
+    frameBtnEl.addEventListener('click', openFramePicker);
 
-      row1El.appendChild(btn);
-    }
-  }
+    fontBtnEl = document.createElement('button');
+    fontBtnEl.type = 'button';
+    fontBtnEl.className = 'btn btn--tool btn--icon badge-tool font-chip';
+    fontBtnEl.dataset.action = 'pick-font';
+    fontBtnEl.setAttribute('aria-haspopup', 'dialog');
+    fontBtnEl.addEventListener('click', openFontPicker);
 
-  function renderRow3() {
-    if (!row3El || !mounted) return;
-    row3El.innerHTML = '';
+    stickerBtnEl = document.createElement('button');
+    stickerBtnEl.type = 'button';
+    stickerBtnEl.className = 'btn btn--tool btn--icon badge-tool';
+    stickerBtnEl.dataset.action = 'corner-sticker';
+    stickerBtnEl.setAttribute('aria-haspopup', 'dialog');
+    stickerBtnEl.addEventListener('click', handleOpenCornerSticker);
 
-    // 4 Offline Font Chips (Fredoka, Bangers, Patrick Hand, Silkscreen)
-    for (const f of BADGE_FONTS) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn chip font-chip';
-      btn.dataset.action = 'select-font';
-      btn.dataset.font = f.id;
-      btn.setAttribute('aria-pressed', String(fontId === f.id));
-      btn.setAttribute('aria-label', `${f.label} font`);
-      btn.innerHTML =
-        `<span class="btn__face">` +
-          `<span class="chip__check" aria-hidden="true">${icon('check', 18)}</span>` +
-          `<span>Aa</span>` +
-        `</span>`;
+    leftGroup.append(frameBtnEl, fontBtnEl, stickerBtnEl);
+    row2El.appendChild(leftGroup);
 
-      btn.addEventListener('click', () => {
-        playPop();
-        fontId = f.id;
-        renderRow3();
-        renderStage();
-        // Ensure font face finishes loading if still warming up
-        ensureFontsLoaded();
-      });
-
-      row3El.appendChild(btn);
+    if (printBtn) {
+      printBtn.hidden = false;
+      row2El.appendChild(printBtn);
     }
 
-    // Corner Sticker Toggle Button (star icon -> opens Sticker Library)
-    const hasSticker = Boolean(cornerStickerId);
-    const stickerBtn = document.createElement('button');
-    stickerBtn.type = 'button';
-    stickerBtn.className = 'btn chip';
-    stickerBtn.dataset.action = 'corner-sticker';
-    stickerBtn.setAttribute('aria-pressed', String(hasSticker));
-    stickerBtn.setAttribute(
-      'aria-label',
-      hasSticker ? 'Change corner sticker' : 'Add corner sticker'
-    );
-    stickerBtn.innerHTML =
-      `<span class="btn__face">` +
-        `${icon(hasSticker ? 'star-filled' : 'star-outline', 22)}` +
-        `<span>Sticker</span>` +
-      `</span>`;
-    stickerBtn.addEventListener('click', handleOpenCornerSticker);
-    row3El.appendChild(stickerBtn);
-
-    // Quick Clear button when a corner sticker is attached
-    if (hasSticker) {
-      const clearBtn = document.createElement('button');
-      clearBtn.type = 'button';
-      clearBtn.className = 'btn btn--icon btn--square btn--danger-soft';
-      clearBtn.dataset.action = 'remove-corner-sticker';
-      clearBtn.setAttribute('aria-label', 'Remove corner sticker');
-      clearBtn.innerHTML = `<span class="btn__face">${icon('close', 22)}</span>`;
-      clearBtn.addEventListener('click', clearCornerSticker);
-      row3El.appendChild(clearBtn);
-    }
+    syncIdleToolButtons();
   }
 
   function buildTray() {
     if (!trayEl || !mounted) return;
+    detachPrintBtn();
     trayEl.innerHTML = '';
+    renderedRow2Mode = null;
 
-    // Row 1: Frame Rail (swaps to Kid Preset Rail on input focus)
-    row1El = document.createElement('div');
-    row1El.setAttribute('role', 'group');
-    // Prevent desktop rail clicks from blurring input without blocking touch scroll
-    row1El.addEventListener('mousedown', (e) => {
-      if (inputFocused && e.target === row1El) {
-        e.preventDefault();
-      }
-    });
-
-    // Row 2: Full-width 56px Text Input
-    const row2El = document.createElement('div');
-    row2El.className = 'tray__row';
+    // Row 1: Full-width 56px White Text Input
+    const row1El = document.createElement('div');
+    row1El.className = 'tray__row';
 
     inputEl = document.createElement('input');
     inputEl.type = 'text';
@@ -840,7 +1032,7 @@ export function createBadgesMode(ctx) {
       if (!inputFocused) {
         inputFocused = true;
         setKeyboardMode(true);
-        renderRow1();
+        renderRow2();
       }
       setTimeout(() => {
         if (mounted && inputEl && document.activeElement === inputEl) {
@@ -851,13 +1043,13 @@ export function createBadgesMode(ctx) {
 
     inputEl.addEventListener('blur', () => {
       clearTimeout(blurTimerId);
-      // Short delay lets preset chip taps register cleanly before restoring frames
+      // Short delay lets preset chip taps register cleanly before restoring idle Row 2
       blurTimerId = setTimeout(() => {
         if (!mounted) return;
         if (document.activeElement === inputEl) return;
         inputFocused = false;
         setKeyboardMode(false);
-        renderRow1();
+        renderRow2();
       }, 200);
     });
 
@@ -872,37 +1064,52 @@ export function createBadgesMode(ctx) {
     inputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
+        clearTimeout(blurTimerId);
+        inputFocused = false;
+        setKeyboardMode(false);
         inputEl.blur();
+        renderRow2();
       }
     });
 
-    row2El.appendChild(inputEl);
+    row1El.appendChild(inputEl);
 
-    // Row 3: Font Rail + Corner Sticker Toggle
-    row3El = document.createElement('div');
-    row3El.className = 'tray__row rail';
-    row3El.setAttribute('role', 'group');
-    row3El.setAttribute('aria-label', 'Badge fonts and corner sticker');
+    // Row 2: Idle [Frame, Font, Sticker | PRINT] <-> Typing [Preset Rail | Done]
+    row2El = document.createElement('div');
 
-    trayEl.append(row1El, row2El, row3El);
-
-    renderRow1();
-    renderRow3();
+    trayEl.append(row1El, row2El);
+    renderRow2();
   }
 
-  // --- Offline Font Loading Guard ---
+  // --- Offline Font Loading Guard (wait before rasterizing; disable missing faces) ---
 
   function ensureFontsLoaded() {
     if (typeof document === 'undefined' || !document.fonts) return;
 
     const loads = BADGE_FONTS.map((f) =>
-      document.fonts.load(`${f.weight} 32px "${f.familyName}"`).catch(() => {})
+      document.fonts
+        .load(`${f.weight} 32px "${f.familyName}"`)
+        .then((faces) => {
+          if (Array.isArray(faces) && faces.length > 0) {
+            fontAvailability[f.id] = faces.some((face) => face.status === 'loaded');
+          } else if (document.fonts.size > 0 && f.id !== 'fredoka') {
+            fontAvailability[f.id] = false;
+          }
+        })
+        .catch(() => {
+          if (f.id !== 'fredoka') {
+            fontAvailability[f.id] = false;
+          }
+        })
     );
 
     Promise.all([...loads, document.fonts.ready.catch(() => {})]).then(() => {
-      if (mounted) {
-        renderStage();
+      if (!mounted) return;
+      if (fontAvailability[fontId] === false) {
+        fontId = 'fredoka';
+        syncIdleToolButtons();
       }
+      renderStage();
     });
   }
 
@@ -917,7 +1124,12 @@ export function createBadgesMode(ctx) {
   function mount() {
     mounted = true;
     inputFocused = false;
+    activeSheet = null;
+    renderedRow2Mode = null;
     clearTimeout(blurTimerId);
+
+    setTrayState?.('two');
+    setPrintHero?.(true);
 
     // Rehydrate corner sticker image if preserved across mode switches
     if (cornerStickerId && !cornerStickerImg) {
@@ -926,7 +1138,10 @@ export function createBadgesMode(ctx) {
         svgToImage(s.svg)
           .then((img) => {
             cornerStickerImg = img;
-            if (mounted) renderStage();
+            if (mounted) {
+              renderStage();
+              syncIdleToolButtons();
+            }
           })
           .catch(() => {});
       }
@@ -942,13 +1157,22 @@ export function createBadgesMode(ctx) {
   function unmount() {
     mounted = false;
     inputFocused = false;
+    renderedRow2Mode = null;
     clearTimeout(blurTimerId);
     setKeyboardMode(false);
     document.fonts?.removeEventListener?.('loadingdone', handleFontsLoadingDone);
 
-    row1El = null;
+    if (activeSheet) {
+      closePickerSheet?.();
+      activeSheet = null;
+    }
+
+    detachPrintBtn();
     inputEl = null;
-    row3El = null;
+    row2El = null;
+    frameBtnEl = null;
+    fontBtnEl = null;
+    stickerBtnEl = null;
 
     if (overlayEl) overlayEl.innerHTML = '';
     if (trayEl) trayEl.innerHTML = '';

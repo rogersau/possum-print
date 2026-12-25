@@ -1,15 +1,18 @@
 /**
- * Draw (Doodle) Mode for Possum Print
+ * Draw (Doodle) Mode for Possum Print (v2 Simplified Studio)
  *
- * Implements Astra's Draw mode spec:
+ * Implements Astra's v2 Draw mode spec:
  * - Always 384px wide backing canvas; Short (400 / 5 cm default), Medium (600 / 7.5 cm), Long (800 / 10 cm)
  * - Default first-visit state: Short (5 cm) + Chunky (14px) brush
  * - Smooth continuous pointer strokes with quadratic midpoint interpolation & pointer capture
- * - Row 1 rail: Thin (6px), Chunky (14px), Giant (26px), Stamp Brush (Stars / Dots), Eraser (26px white), Magnifier
- * - Row 2: Undo, Redo (30 snapshots), Hold-to-Clear (1.5s progress ring, undoable), Add Sticker (interactive placement)
- * - Row 3: Short / Medium / Long paper silhouette chips with crop confirmation when shortening over ink
- * - Full-height Zoomed Strip Editor in zoomDialogEl with Fit/Width toggle and Hand pan tool
+ * - 7-button, 2-row integrated tray (128px):
+ *   - Row 1 (5 equal cells): Thin (6px), Chunky (14px, default), Giant (26px), Eraser (26px), Undo (quiet)
+ *   - Row 2 (action row): Left [More (ellipsis, or active stamp icon when stamping), Hold-to-Clear (1.5s ring)] + Right [shared PRINT hero]
+ * - More Drawing Tools bottom sheet (via ctx.openPickerSheet):
+ *   - Redo, Add Sticker (interactive Place/Cancel overlay), Stamp Brush (Stars / Dots),
+ *     Zoom Editor (full-height Fit/Width + Hand pan), Paper Length silhouettes (5 / 7.5 / 10 cm)
  * - Non-printable empty state hint & placement preview strictly inside overlayEl
+ * - 30-step undo/redo history & offscreen draft preserved across mode switches
  */
 
 import { getStickerById, svgToImage } from '../content/stickers.js';
@@ -115,6 +118,7 @@ function drawStampDot(c2d, cx, cy, index) {
 function stampDotsIcon(size = 26) {
   return (
     `<svg class="icon icon--stamp-dots" viewBox="0 0 24 24" width="${size}" height="${size}" ` +
+    `style="width:${size}px;height:${size}px;flex:0 0 ${size}px;" ` +
     'fill="currentColor" stroke="none" aria-hidden="true" focusable="false">' +
     '<circle cx="7" cy="9" r="3.2"/>' +
     '<circle cx="16.5" cy="7.5" r="2.6"/>' +
@@ -146,6 +150,11 @@ export function createDoodleMode(ctx) {
     overlayEl,
     trayEl,
     zoomDialogEl,
+    printBtn,
+    setTrayState,
+    setPrintHero,
+    openPickerSheet,
+    closePickerSheet,
     getSettings,
     onStateChange,
     onToast,
@@ -162,7 +171,6 @@ export function createDoodleMode(ctx) {
   // Tool state — default to Chunky (14px) on first visit
   let activeTool = 'chunky'; // 'thin' | 'chunky' | 'giant' | 'stamp' | 'eraser'
   let stampKind = 'stars'; // 'stars' | 'dots'
-  let showStampPicker = false;
 
   // History stacks (up to 30 edit snapshots)
   const undoStack = [];
@@ -173,6 +181,7 @@ export function createDoodleMode(ctx) {
   let resizeObserver = null;
   let pendingCrop = null; // { targetRows, label, reason } | null
   let placement = null; // { sticker, img, x, y, size, rotation } | null
+  let renderedTrayMode = null; // 'main' | 'placement' | null
 
   // Active drawing stroke state
   let strokeState = null;
@@ -190,7 +199,7 @@ export function createDoodleMode(ctx) {
   let zoomOpenerEl = null;
   let zoomCleanupFns = [];
 
-  // Cached tray references for fast state syncing without tearing down hold/focus
+  // Cached tray references for fast in-place syncing without tearing down focus/hold
   let trayRefs = {};
 
   function getMaxAllowedRows(settingsOverride) {
@@ -249,7 +258,7 @@ export function createDoodleMode(ctx) {
     recomputeEmptyAndNotify();
     syncVisibleCanvases();
     renderOverlay();
-    renderTray();
+    syncTrayStates();
     if (zoomOpen) {
       renderZoomDialog();
     }
@@ -293,7 +302,7 @@ export function createDoodleMode(ctx) {
     if (prevBlank !== blank) {
       renderOverlay();
     }
-    updateTrayControlStates();
+    syncTrayStates();
     onStateChange?.();
   }
 
@@ -346,12 +355,6 @@ export function createDoodleMode(ctx) {
 
     e.preventDefault();
 
-    // Hide stamp picker popover immediately as soon as the kid starts drawing
-    if (showStampPicker) {
-      showStampPicker = false;
-      renderOverlay();
-    }
-
     const pt = clientToCanvasPoint(targetCanvas, e.clientX, e.clientY);
     const beforeSnapshot = captureSnapshot();
 
@@ -388,7 +391,7 @@ export function createDoodleMode(ctx) {
     if (blank && activeTool !== 'eraser') {
       blank = false;
       renderOverlay();
-      updateTrayControlStates();
+      syncTrayStates();
       onStateChange?.();
     }
 
@@ -544,6 +547,7 @@ export function createDoodleMode(ctx) {
 
   function performClear() {
     if (blank) return;
+    const clearHadFocus = trayRefs.clearBtn && document.activeElement === trayRefs.clearBtn;
     pushUndoSnapshot(captureSnapshot());
     draftCtx.fillStyle = '#ffffff';
     draftCtx.fillRect(0, 0, draftCanvas.width, draftCanvas.height);
@@ -552,7 +556,13 @@ export function createDoodleMode(ctx) {
     syncVisibleCanvases();
     recomputeEmptyAndNotify();
     renderOverlay();
-    onToast?.('Paper cleared — tap Undo to bring it back!');
+    if (clearHadFocus && trayRefs.undoBtn && !trayRefs.undoBtn.disabled) {
+      trayRefs.undoBtn.focus({ preventScroll: true });
+    }
+    onToast?.('Paper cleared', {
+      actionLabel: 'Undo',
+      onAction: () => performUndo(),
+    });
   }
 
   // =========================================================================
@@ -583,7 +593,6 @@ export function createDoodleMode(ctx) {
     playPop();
     recomputeEmptyAndNotify();
     renderOverlay();
-    renderTray();
     if (label) {
       onToast?.(`Paper set to ${label}`);
     }
@@ -615,7 +624,6 @@ export function createDoodleMode(ctx) {
     try {
       const img = await svgToImage(sticker.svg);
       if (!mounted) return;
-      showStampPicker = false;
       pendingCrop = null;
       const defaultSize = Math.min(200, Math.round(draftHeight * 0.56));
       placement = {
@@ -630,6 +638,7 @@ export function createDoodleMode(ctx) {
       playPop();
       renderOverlay();
       renderTray();
+      trayEl.querySelector('[data-action="place-confirm"]')?.focus({ preventScroll: true });
     } catch {
       playError();
       onToast?.('Could not load that sticker.');
@@ -642,6 +651,7 @@ export function createDoodleMode(ctx) {
     playPop();
     renderOverlay();
     renderTray();
+    trayRefs.moreBtn?.focus({ preventScroll: true });
   }
 
   function commitStickerPlacement() {
@@ -661,6 +671,7 @@ export function createDoodleMode(ctx) {
     recomputeEmptyAndNotify();
     renderOverlay();
     renderTray();
+    trayRefs.moreBtn?.focus({ preventScroll: true });
     onToast?.('Sticker stamped!');
   }
 
@@ -858,7 +869,8 @@ export function createDoodleMode(ctx) {
         shade.style.top = `${cropY}px`;
         shade.style.width = `${m.width}px`;
         shade.style.height = `${cropH}px`;
-        shade.style.background = 'repeating-linear-gradient(-45deg, rgba(181,33,54,0.16) 0 8px, rgba(255,229,104,0.24) 8px 16px)';
+        shade.style.background =
+          'repeating-linear-gradient(-45deg, rgba(181,33,54,0.16) 0 8px, rgba(255,229,104,0.24) 8px 16px)';
         shade.style.borderTop = '2px dashed var(--danger, #b52136)';
         shade.style.pointerEvents = 'none';
         overlayEl.appendChild(shade);
@@ -893,7 +905,7 @@ export function createDoodleMode(ctx) {
 
       const keepBtn = document.createElement('button');
       keepBtn.type = 'button';
-      keepBtn.className = 'btn';
+      keepBtn.className = 'btn btn--tool';
       keepBtn.dataset.action = 'cancel-crop';
       keepBtn.innerHTML = `<span class="btn__face">${icon('close', 20)}<span class="btn__label">Keep</span></span>`;
       keepBtn.addEventListener('click', () => {
@@ -904,7 +916,7 @@ export function createDoodleMode(ctx) {
 
       const trimBtn = document.createElement('button');
       trimBtn.type = 'button';
-      trimBtn.className = 'btn btn--danger-soft';
+      trimBtn.className = 'btn btn--tool btn--danger-soft';
       trimBtn.dataset.action = 'confirm-crop';
       trimBtn.innerHTML = `<span class="btn__face">${icon('check', 20)}<span class="btn__label">Trim</span></span>`;
       trimBtn.addEventListener('click', () => {
@@ -919,62 +931,6 @@ export function createDoodleMode(ctx) {
       requestAnimationFrame(() => {
         if (keepBtn.isConnected) keepBtn.focus();
       });
-      return;
-    }
-
-    // 4. Stamp Brush Stars / Dots floating picker pill
-    if (showStampPicker && activeTool === 'stamp') {
-      const picker = document.createElement('div');
-      picker.setAttribute('role', 'group');
-      picker.setAttribute('aria-label', 'Stamp brush shape');
-      picker.style.position = 'absolute';
-      picker.style.left = '50%';
-      picker.style.bottom = '10px';
-      picker.style.transform = 'translateX(-50%)';
-      picker.style.display = 'inline-flex';
-      picker.style.alignItems = 'center';
-      picker.style.gap = '8px';
-      picker.style.padding = '6px';
-      picker.style.background = 'var(--surface, #fffdf7)';
-      picker.style.border = 'var(--stroke, 2px solid #302939)';
-      picker.style.borderRadius = 'var(--radius-pill, 999px)';
-      picker.style.boxShadow = '0 6px 18px rgba(48, 41, 57, 0.2)';
-      picker.style.pointerEvents = 'auto';
-      picker.style.zIndex = '4';
-
-      const starsBtn = document.createElement('button');
-      starsBtn.type = 'button';
-      starsBtn.className = 'btn btn--pill';
-      starsBtn.dataset.action = 'stamp-stars';
-      starsBtn.setAttribute('aria-pressed', String(stampKind === 'stars'));
-      starsBtn.innerHTML = `<span class="btn__face">${icon('star-outline', 22)}<span class="btn__label">Stars</span></span>`;
-      starsBtn.addEventListener('click', () => {
-        stampKind = 'stars';
-        showStampPicker = false;
-        playPop();
-        renderOverlay();
-        renderTray();
-        onToast?.('Star stamp brush!');
-      });
-
-      const dotsBtn = document.createElement('button');
-      dotsBtn.type = 'button';
-      dotsBtn.className = 'btn btn--pill';
-      dotsBtn.dataset.action = 'stamp-dots';
-      dotsBtn.setAttribute('aria-pressed', String(stampKind === 'dots'));
-      dotsBtn.innerHTML =
-        '<span class="btn__face"><span class="brush-dot brush-dot--chunky" aria-hidden="true"></span><span class="btn__label">Dots</span></span>';
-      dotsBtn.addEventListener('click', () => {
-        stampKind = 'dots';
-        showStampPicker = false;
-        playPop();
-        renderOverlay();
-        renderTray();
-        onToast?.('Dots stamp brush!');
-      });
-
-      picker.append(starsBtn, dotsBtn);
-      overlayEl.appendChild(picker);
     }
   }
 
@@ -1121,6 +1077,174 @@ export function createDoodleMode(ctx) {
   }
 
   // =========================================================================
+  // More Drawing Tools Bottom Sheet (via ctx.openPickerSheet)
+  // =========================================================================
+
+  function openMoreSheet() {
+    if (typeof openPickerSheet !== 'function') return;
+    cancelClearHold();
+    cancelActiveStroke();
+
+    openPickerSheet({
+      title: 'More Drawing Tools',
+      renderBody(bodyEl, close) {
+        // 1. Quick actions: Redo, Add Sticker, Zoom Editor
+        const actionsGroup = document.createElement('div');
+        actionsGroup.className = 'picker-group';
+        actionsGroup.style.display = 'flex';
+        actionsGroup.style.flexDirection = 'column';
+        actionsGroup.style.gap = '8px';
+
+        const actionsGrid = document.createElement('div');
+        actionsGrid.style.display = 'grid';
+        actionsGrid.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+        actionsGrid.style.gap = '8px';
+
+        const redoBtn = document.createElement('button');
+        redoBtn.type = 'button';
+        redoBtn.className = 'btn btn--tool';
+        redoBtn.dataset.action = 'redo';
+        redoBtn.disabled = redoStack.length === 0;
+        redoBtn.setAttribute('aria-label', 'Redo');
+        redoBtn.innerHTML = `<span class="btn__face">${icon('redo', 22)}<span class="btn__label">Redo</span></span>`;
+        redoBtn.addEventListener('click', () => {
+          performRedo();
+          close();
+        });
+
+        const stickerBtn = document.createElement('button');
+        stickerBtn.type = 'button';
+        stickerBtn.className = 'btn btn--tool';
+        stickerBtn.dataset.action = 'add-sticker';
+        stickerBtn.setAttribute('aria-label', 'Add sticker to drawing');
+        stickerBtn.innerHTML = `<span class="btn__face">${icon('stickers', 22)}<span class="btn__label">Sticker</span></span>`;
+        stickerBtn.addEventListener('click', () => {
+          playPop();
+          close();
+          openStickerLibrary?.((sticker) => {
+            enterStickerPlacement(sticker);
+          });
+        });
+
+        const zoomBtn = document.createElement('button');
+        zoomBtn.type = 'button';
+        zoomBtn.className = 'btn btn--tool';
+        zoomBtn.dataset.action = 'open-zoom';
+        zoomBtn.setAttribute('aria-label', 'Zoom in to draw details');
+        zoomBtn.innerHTML = `<span class="btn__face">${icon('zoom', 22)}<span class="btn__label">Zoom</span></span>`;
+        zoomBtn.addEventListener('click', () => {
+          playPop();
+          close();
+          openZoomEditor(trayRefs.moreBtn);
+        });
+
+        actionsGrid.append(redoBtn, stickerBtn, zoomBtn);
+        actionsGroup.appendChild(actionsGrid);
+
+        // 2. Stamp Brush: Stars / Dots
+        const stampGroup = document.createElement('div');
+        stampGroup.className = 'picker-group';
+        stampGroup.style.display = 'flex';
+        stampGroup.style.flexDirection = 'column';
+        stampGroup.style.gap = '8px';
+        stampGroup.style.paddingTop = '10px';
+        stampGroup.style.borderTop = '1px solid var(--line)';
+
+        const stampLabel = document.createElement('div');
+        stampLabel.className = 'settings-group__label';
+        stampLabel.textContent = 'Stamp Brush';
+
+        const stampRow = document.createElement('div');
+        stampRow.setAttribute('role', 'group');
+        stampRow.setAttribute('aria-label', 'Stamp brush shape');
+        stampRow.style.display = 'grid';
+        stampRow.style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
+        stampRow.style.gap = '8px';
+
+        const starsBtn = document.createElement('button');
+        starsBtn.type = 'button';
+        starsBtn.className = 'btn btn--tool';
+        starsBtn.dataset.action = 'stamp-stars';
+        starsBtn.setAttribute('aria-pressed', String(activeTool === 'stamp' && stampKind === 'stars'));
+        starsBtn.innerHTML = `<span class="btn__face">${icon('star-filled', 24)}<span class="btn__label">Stars</span></span>`;
+        starsBtn.addEventListener('click', () => {
+          activeTool = 'stamp';
+          stampKind = 'stars';
+          playPop();
+          syncTrayStates();
+          close();
+          onToast?.('Star stamp brush!');
+        });
+
+        const dotsBtn = document.createElement('button');
+        dotsBtn.type = 'button';
+        dotsBtn.className = 'btn btn--tool';
+        dotsBtn.dataset.action = 'stamp-dots';
+        dotsBtn.setAttribute('aria-pressed', String(activeTool === 'stamp' && stampKind === 'dots'));
+        dotsBtn.innerHTML = `<span class="btn__face">${stampDotsIcon(24)}<span class="btn__label">Dots</span></span>`;
+        dotsBtn.addEventListener('click', () => {
+          activeTool = 'stamp';
+          stampKind = 'dots';
+          playPop();
+          syncTrayStates();
+          close();
+          onToast?.('Dots stamp brush!');
+        });
+
+        stampRow.append(starsBtn, dotsBtn);
+        stampGroup.append(stampLabel, stampRow);
+
+        // 3. Paper Length silhouettes (5 / 7.5 / 10 cm, respecting maxLengthMm)
+        const lengthGroup = document.createElement('div');
+        lengthGroup.className = 'picker-group';
+        lengthGroup.style.display = 'flex';
+        lengthGroup.style.flexDirection = 'column';
+        lengthGroup.style.gap = '8px';
+        lengthGroup.style.paddingTop = '10px';
+        lengthGroup.style.borderTop = '1px solid var(--line)';
+
+        const lengthLabel = document.createElement('div');
+        lengthLabel.className = 'settings-group__label';
+        lengthLabel.textContent = 'Paper Length';
+
+        const visibleLengths = getVisibleLengths();
+        const lengthRow = document.createElement('div');
+        lengthRow.setAttribute('role', 'group');
+        lengthRow.setAttribute('aria-label', 'Paper length');
+        lengthRow.style.display = 'grid';
+        lengthRow.style.gridTemplateColumns = `repeat(${visibleLengths.length}, minmax(0, 1fr))`;
+        lengthRow.style.gap = '8px';
+
+        for (const len of visibleLengths) {
+          const isSelected = draftHeight === len.rows;
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'btn btn--tool chip';
+          chip.dataset.action = `length-${len.id}`;
+          chip.setAttribute('aria-pressed', String(isSelected));
+          chip.setAttribute('aria-label', `${len.name} paper, ${len.label}`);
+          chip.innerHTML =
+            '<span class="btn__face" style="padding:6px 6px;gap:6px;">' +
+              `<span class="length-chip__paper ${len.paperClass}" aria-hidden="true"></span>` +
+              '<span style="display:flex;flex-direction:column;align-items:flex-start;line-height:1.1;min-width:0;">' +
+                `<span style="font-size:0.8125rem;">${len.name}</span>` +
+                `<span style="font-size:0.75rem;opacity:0.78;">${len.label}</span>` +
+              '</span>' +
+            '</span>';
+          chip.addEventListener('click', () => {
+            close();
+            requestLengthChange(len.rows, len.label, 'user');
+          });
+          lengthRow.appendChild(chip);
+        }
+
+        lengthGroup.append(lengthLabel, lengthRow);
+        bodyEl.append(actionsGroup, stampGroup, lengthGroup);
+      },
+    });
+  }
+
+  // =========================================================================
   // Full-Height Zoomed Strip Editor (zoomDialogEl)
   // =========================================================================
 
@@ -1154,7 +1278,7 @@ export function createDoodleMode(ctx) {
     }
     syncVisibleCanvases();
     recomputeEmptyAndNotify();
-    renderTray();
+    syncTrayStates();
     if (restoreFocus && zoomOpenerEl?.isConnected) {
       zoomOpenerEl.focus();
     }
@@ -1215,7 +1339,7 @@ export function createDoodleMode(ctx) {
     // Fit / Width toggle
     const fitToggleBtn = document.createElement('button');
     fitToggleBtn.type = 'button';
-    fitToggleBtn.className = 'btn btn--pill';
+    fitToggleBtn.className = 'btn btn--tool btn--pill';
     fitToggleBtn.dataset.action = 'zoom-fit-toggle';
     fitToggleBtn.setAttribute('aria-pressed', String(zoomMode === 'width'));
     fitToggleBtn.setAttribute('aria-label', zoomMode === 'width' ? 'Switch to fit whole strip' : 'Switch to full width view');
@@ -1231,11 +1355,11 @@ export function createDoodleMode(ctx) {
     // Hand pan toggle
     const handBtn = document.createElement('button');
     handBtn.type = 'button';
-    handBtn.className = 'btn btn--icon btn--square';
+    handBtn.className = 'btn btn--icon btn--tool';
     handBtn.dataset.action = 'zoom-hand';
     handBtn.setAttribute('aria-pressed', String(zoomHandTool));
     handBtn.setAttribute('aria-label', zoomHandTool ? 'Hand pan active — tap to draw' : 'Switch to Hand pan tool');
-    handBtn.innerHTML = `<span class="btn__face">${icon('hand', 26)}</span>`;
+    handBtn.innerHTML = `<span class="btn__face">${icon('hand', 24)}</span>`;
     handBtn.addEventListener('click', () => {
       playPop();
       zoomHandTool = !zoomHandTool;
@@ -1247,7 +1371,7 @@ export function createDoodleMode(ctx) {
     // Undo button inside zoom
     const undoBtn = document.createElement('button');
     undoBtn.type = 'button';
-    undoBtn.className = 'btn btn--icon btn--square';
+    undoBtn.className = 'btn btn--icon';
     undoBtn.dataset.action = 'zoom-undo';
     undoBtn.disabled = undoStack.length === 0;
     undoBtn.setAttribute('aria-label', 'Undo');
@@ -1256,10 +1380,10 @@ export function createDoodleMode(ctx) {
       performUndo();
     });
 
-    // Done button
+    // Done button (flat fill)
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
-    doneBtn.className = 'btn btn--primary';
+    doneBtn.className = 'btn btn--fill';
     doneBtn.dataset.action = 'zoom-done';
     doneBtn.innerHTML = `<span class="btn__face">${icon('check', 22)}<span class="btn__label">Done</span></span>`;
     doneBtn.addEventListener('click', () => {
@@ -1343,38 +1467,49 @@ export function createDoodleMode(ctx) {
     zCanvas.addEventListener('pointerup', onZPointerUp);
     zCanvas.addEventListener('pointercancel', onZPointerUp);
 
-    // Footer: quick brush switcher rail inside zoom editor
+    // Footer: quick brush switcher row inside zoom editor
     const footer = document.createElement('footer');
     footer.className = 'sheet__actions';
     footer.style.justifyContent = 'center';
 
-    const toolRail = document.createElement('div');
-    toolRail.className = 'rail';
-    toolRail.style.width = '100%';
-    toolRail.style.justifyContent = 'center';
+    const toolRow = document.createElement('div');
+    toolRow.className = 'tray__row tray__row--five';
+    toolRow.style.width = '100%';
 
     const zoomTools = [
-      { id: 'thin', label: 'Thin brush', content: '<span class="brush-dot brush-dot--thin" aria-hidden="true"></span>' },
-      { id: 'chunky', label: 'Chunky brush', content: '<span class="brush-dot brush-dot--chunky" aria-hidden="true"></span>' },
-      { id: 'giant', label: 'Giant brush', content: '<span class="brush-dot brush-dot--giant" aria-hidden="true"></span>' },
+      {
+        id: 'thin',
+        label: 'Thin brush',
+        content: '<span class="brush-dot brush-dot--thin" style="width:6px;height:6px;" aria-hidden="true"></span>',
+      },
+      {
+        id: 'chunky',
+        label: 'Chunky brush',
+        content: '<span class="brush-dot brush-dot--chunky" style="width:14px;height:14px;" aria-hidden="true"></span>',
+      },
+      {
+        id: 'giant',
+        label: 'Giant brush',
+        content: '<span class="brush-dot brush-dot--giant" style="width:26px;height:26px;" aria-hidden="true"></span>',
+      },
       {
         id: 'stamp',
         label: `Stamp brush (${stampKind === 'stars' ? 'Stars' : 'Dots'})`,
         content:
           activeTool === 'stamp'
             ? stampKind === 'stars'
-              ? icon('star-filled', 26)
-              : stampDotsIcon(26)
-            : icon('stamp', 26),
+              ? icon('star-filled', 24)
+              : stampDotsIcon(24)
+            : icon('stamp', 24),
       },
-      { id: 'eraser', label: 'Eraser', content: icon('eraser', 26) },
+      { id: 'eraser', label: 'Eraser', content: icon('eraser', 24) },
     ];
 
     const zToolBtns = [];
     for (const t of zoomTools) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'btn btn--icon btn--square';
+      b.className = 'btn btn--icon btn--tool';
       b.dataset.tool = t.id;
       b.setAttribute('aria-label', t.label);
       b.setAttribute('aria-pressed', String(!zoomHandTool && activeTool === t.id));
@@ -1395,17 +1530,18 @@ export function createDoodleMode(ctx) {
           if (other.dataset.tool === 'stamp') {
             other.querySelector('.btn__face').innerHTML = isSel
               ? stampKind === 'stars'
-                ? icon('star-filled', 26)
-                : stampDotsIcon(26)
-              : icon('stamp', 26);
+                ? icon('star-filled', 24)
+                : stampDotsIcon(24)
+              : icon('stamp', 24);
           }
         }
+        syncTrayStates();
       });
       zToolBtns.push(b);
-      toolRail.appendChild(b);
+      toolRow.appendChild(b);
     }
 
-    footer.appendChild(toolRail);
+    footer.appendChild(toolRow);
     zoomDialogEl.append(head, stage, footer);
 
     const onDialogCancel = (e) => {
@@ -1439,8 +1575,6 @@ export function createDoodleMode(ctx) {
   function openZoomEditor(opener) {
     if (!zoomDialogEl || zoomOpen) return;
     cancelActiveStroke();
-    showStampPicker = false;
-    renderOverlay();
 
     zoomOpenerEl = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     zoomOpen = true;
@@ -1455,49 +1589,81 @@ export function createDoodleMode(ctx) {
   }
 
   // =========================================================================
-  // Tray Rendering (3 rows matching Astra's exact Draw spec)
+  // Tray Rendering (v2 7-button, 2-row tray — 128px integrated with PRINT)
   // =========================================================================
 
-  function updateTrayControlStates() {
-    if (!mounted) return;
-    if (trayRefs.undoBtn) trayRefs.undoBtn.disabled = undoStack.length === 0;
-    if (trayRefs.redoBtn) trayRefs.redoBtn.disabled = redoStack.length === 0;
-    if (trayRefs.clearBtn) trayRefs.clearBtn.disabled = blank;
+  function detachSharedPrintBtn() {
+    if (printBtn && trayEl && trayEl.contains(printBtn)) {
+      printBtn.remove();
+    }
   }
 
-  function selectTool(toolId) {
-    playPop();
-    if (toolId === 'stamp') {
-      if (activeTool === 'stamp') {
-        stampKind = stampKind === 'stars' ? 'dots' : 'stars';
-        showStampPicker = true;
-        onToast?.(stampKind === 'stars' ? 'Stamp brush: Stars' : 'Stamp brush: Dots');
-      } else {
-        activeTool = 'stamp';
-        showStampPicker = true;
+  function syncTrayStates() {
+    if (!mounted || renderedTrayMode !== 'main') return;
+
+    const toolIds = ['thin', 'chunky', 'giant', 'eraser'];
+    for (const id of toolIds) {
+      const btn = trayRefs.toolBtns?.[id];
+      if (btn) {
+        btn.setAttribute('aria-pressed', String(activeTool === id));
       }
-    } else {
-      activeTool = toolId;
-      showStampPicker = false;
     }
-    renderTray();
-    renderOverlay();
+
+    if (trayRefs.undoBtn) {
+      trayRefs.undoBtn.disabled = undoStack.length === 0;
+    }
+
+    if (trayRefs.clearBtn) {
+      trayRefs.clearBtn.disabled = blank;
+    }
+
+    if (trayRefs.moreBtn) {
+      const isStamp = activeTool === 'stamp';
+      trayRefs.moreBtn.classList.toggle('btn--tool', isStamp);
+      if (isStamp) {
+        trayRefs.moreBtn.setAttribute('aria-pressed', 'true');
+        trayRefs.moreBtn.setAttribute(
+          'aria-label',
+          `More drawing tools (${stampKind === 'stars' ? 'Stars' : 'Dots'} stamp active)`
+        );
+      } else {
+        trayRefs.moreBtn.removeAttribute('aria-pressed');
+        trayRefs.moreBtn.setAttribute('aria-label', 'More drawing tools');
+      }
+      const face = trayRefs.moreBtn.querySelector('.btn__face');
+      if (face) {
+        face.innerHTML = isStamp
+          ? stampKind === 'stars'
+            ? icon('star-filled', 26)
+            : stampDotsIcon(26)
+          : icon('more', 26);
+      }
+    }
+  }
+
+  function selectBrushTool(toolId) {
+    playPop();
+    activeTool = toolId;
+    syncTrayStates();
   }
 
   function renderPlacementTray() {
+    detachSharedPrintBtn();
     trayEl.innerHTML = '';
     trayRefs = {};
+    renderedTrayMode = 'placement';
 
-    // Row 1: Size & Rotate controls for pending sticker
+    // Row 1: Size & Rotate adjustments (56px row)
     const row1 = document.createElement('div');
     row1.className = 'tray__row';
+    row1.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
 
     const smallerBtn = document.createElement('button');
     smallerBtn.type = 'button';
-    smallerBtn.className = 'btn';
+    smallerBtn.className = 'btn btn--tool';
     smallerBtn.dataset.action = 'place-smaller';
     smallerBtn.setAttribute('aria-label', 'Make sticker smaller');
-    smallerBtn.innerHTML = `<span class="btn__face">${icon('minus', 24)}<span class="btn__label">Smaller</span></span>`;
+    smallerBtn.innerHTML = `<span class="btn__face">${icon('minus', 22)}<span class="btn__label">Smaller</span></span>`;
     smallerBtn.addEventListener('click', () => {
       if (!placement) return;
       playPop();
@@ -1508,10 +1674,10 @@ export function createDoodleMode(ctx) {
 
     const biggerBtn = document.createElement('button');
     biggerBtn.type = 'button';
-    biggerBtn.className = 'btn';
+    biggerBtn.className = 'btn btn--tool';
     biggerBtn.dataset.action = 'place-bigger';
     biggerBtn.setAttribute('aria-label', 'Make sticker bigger');
-    biggerBtn.innerHTML = `<span class="btn__face">${icon('plus', 24)}<span class="btn__label">Bigger</span></span>`;
+    biggerBtn.innerHTML = `<span class="btn__face">${icon('plus', 22)}<span class="btn__label">Bigger</span></span>`;
     biggerBtn.addEventListener('click', () => {
       if (!placement) return;
       playPop();
@@ -1522,10 +1688,10 @@ export function createDoodleMode(ctx) {
 
     const rotateBtn = document.createElement('button');
     rotateBtn.type = 'button';
-    rotateBtn.className = 'btn';
+    rotateBtn.className = 'btn btn--tool';
     rotateBtn.dataset.action = 'place-rotate';
     rotateBtn.setAttribute('aria-label', 'Rotate sticker 15 degrees');
-    rotateBtn.innerHTML = `<span class="btn__face">${icon('rotate', 24)}<span class="btn__label">Rotate</span></span>`;
+    rotateBtn.innerHTML = `<span class="btn__face">${icon('rotate', 22)}<span class="btn__label">Rotate</span></span>`;
     rotateBtn.addEventListener('click', () => {
       if (!placement) return;
       playPop();
@@ -1535,39 +1701,27 @@ export function createDoodleMode(ctx) {
 
     row1.append(smallerBtn, biggerBtn, rotateBtn);
 
-    // Row 2: Cancel & Place
+    // Row 2: Clean Cancel (quiet .btn) + Place (.btn--fill)
     const row2 = document.createElement('div');
     row2.className = 'tray__row';
-    row2.style.gridTemplateColumns = 'minmax(0, 1fr) minmax(0, 1.6fr)';
+    row2.style.gridTemplateColumns = 'minmax(0, 1fr) minmax(0, 1.5fr)';
 
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.className = 'btn';
     cancelBtn.dataset.action = 'place-cancel';
-    cancelBtn.innerHTML = `<span class="btn__face">${icon('close', 24)}<span class="btn__label">Cancel</span></span>`;
+    cancelBtn.innerHTML = `<span class="btn__face">${icon('close', 22)}<span class="btn__label">Cancel</span></span>`;
     cancelBtn.addEventListener('click', cancelStickerPlacement);
 
     const placeBtn = document.createElement('button');
     placeBtn.type = 'button';
-    placeBtn.className = 'btn btn--primary';
+    placeBtn.className = 'btn btn--fill';
     placeBtn.dataset.action = 'place-confirm';
-    placeBtn.innerHTML = `<span class="btn__face">${icon('check', 26)}<span class="btn__label">Place</span></span>`;
+    placeBtn.innerHTML = `<span class="btn__face">${icon('check', 24)}<span class="btn__label">Place</span></span>`;
     placeBtn.addEventListener('click', commitStickerPlacement);
 
     row2.append(cancelBtn, placeBtn);
-
-    // Row 3: Friendly placement hint
-    const row3 = document.createElement('div');
-    row3.className = 'tray__row';
-    row3.style.justifyItems = 'center';
-    const hint = document.createElement('p');
-    hint.style.font = 'var(--type-note)';
-    hint.style.color = 'var(--ink-muted)';
-    hint.style.textAlign = 'center';
-    hint.textContent = 'Drag or pinch sticker, then tap Place!';
-    row3.appendChild(hint);
-
-    trayEl.append(row1, row2, row3);
+    trayEl.append(row1, row2);
   }
 
   function renderTray() {
@@ -1579,82 +1733,58 @@ export function createDoodleMode(ctx) {
       return;
     }
 
+    detachSharedPrintBtn();
     trayEl.innerHTML = '';
-    trayRefs = {};
+    renderedTrayMode = 'main';
 
-    // --- Row 1: Rail of six 56px square brush/tool buttons (6px gaps) ---
+    // --- Row 1: 5 equal cells (Thin, Chunky, Giant, Eraser, Undo) ---
     const row1 = document.createElement('div');
-    row1.className = 'tray__row rail';
+    row1.className = 'tray__row tray__row--five';
     row1.setAttribute('role', 'group');
-    row1.setAttribute('aria-label', 'Brushes and tools');
+    row1.setAttribute('aria-label', 'Brushes, eraser, and undo');
 
     const row1Tools = [
       {
         id: 'thin',
         action: 'tool-thin',
         label: 'Thin brush',
-        html: '<span class="brush-dot brush-dot--thin" aria-hidden="true"></span>',
+        html: '<span class="brush-dot brush-dot--thin" style="width:6px;height:6px;" aria-hidden="true"></span>',
       },
       {
         id: 'chunky',
         action: 'tool-chunky',
         label: 'Chunky brush',
-        html: '<span class="brush-dot brush-dot--chunky" aria-hidden="true"></span>',
+        html: '<span class="brush-dot brush-dot--chunky" style="width:14px;height:14px;" aria-hidden="true"></span>',
       },
       {
         id: 'giant',
         action: 'tool-giant',
         label: 'Giant brush',
-        html: '<span class="brush-dot brush-dot--giant" aria-hidden="true"></span>',
-      },
-      {
-        id: 'stamp',
-        action: 'tool-stamp',
-        label: `Stamp brush (${stampKind === 'stars' ? 'Stars' : 'Dots'})`,
-        html:
-          activeTool === 'stamp'
-            ? stampKind === 'stars'
-              ? icon('star-filled', 26)
-              : stampDotsIcon(26)
-            : icon('stamp', 28),
+        html: '<span class="brush-dot brush-dot--giant" style="width:26px;height:26px;" aria-hidden="true"></span>',
       },
       {
         id: 'eraser',
         action: 'tool-eraser',
         label: 'Eraser',
-        html: icon('eraser', 28),
+        html: icon('eraser', 26),
       },
     ];
 
+    const toolBtns = {};
     for (const tool of row1Tools) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn btn--icon btn--square';
+      btn.className = 'btn btn--icon btn--tool';
       btn.dataset.action = tool.action;
       btn.setAttribute('aria-label', tool.label);
       btn.setAttribute('aria-pressed', String(activeTool === tool.id));
       btn.innerHTML = `<span class="btn__face">${tool.html}</span>`;
-      btn.addEventListener('click', () => selectTool(tool.id));
+      btn.addEventListener('click', () => selectBrushTool(tool.id));
+      toolBtns[tool.id] = btn;
       row1.appendChild(btn);
     }
 
-    // 6th button: Magnifier / Zoom editor
-    const zoomBtn = document.createElement('button');
-    zoomBtn.type = 'button';
-    zoomBtn.className = 'btn btn--icon btn--square';
-    zoomBtn.dataset.action = 'open-zoom';
-    zoomBtn.setAttribute('aria-label', 'Zoom in to draw details');
-    zoomBtn.innerHTML = `<span class="btn__face">${icon('zoom', 28)}</span>`;
-    zoomBtn.addEventListener('click', () => {
-      playPop();
-      openZoomEditor(zoomBtn);
-    });
-    row1.appendChild(zoomBtn);
-
-    // --- Row 2: 4 equal buttons (Undo, Redo, Hold to clear, Add sticker) ---
-    const row2 = document.createElement('div');
-    row2.className = 'tray__row';
-
+    // 5th cell: quiet Undo (stays in place when disabled)
     const undoBtn = document.createElement('button');
     undoBtn.type = 'button';
     undoBtn.className = 'btn btn--icon';
@@ -1663,19 +1793,30 @@ export function createDoodleMode(ctx) {
     undoBtn.setAttribute('aria-label', 'Undo');
     undoBtn.innerHTML = `<span class="btn__face">${icon('undo', 26)}</span>`;
     undoBtn.addEventListener('click', performUndo);
+    row1.appendChild(undoBtn);
 
-    const redoBtn = document.createElement('button');
-    redoBtn.type = 'button';
-    redoBtn.className = 'btn btn--icon';
-    redoBtn.dataset.action = 'redo';
-    redoBtn.disabled = redoStack.length === 0;
-    redoBtn.setAttribute('aria-label', 'Redo');
-    redoBtn.innerHTML = `<span class="btn__face">${icon('redo', 26)}</span>`;
-    redoBtn.addEventListener('click', performRedo);
+    // --- Row 2: Action row (More + Hold-to-Clear on left, shared PRINT on right) ---
+    const row2 = document.createElement('div');
+    row2.className = 'tray__row tray__row--action';
+
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'tray__left';
+
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'btn btn--icon';
+    moreBtn.dataset.action = 'open-more';
+    moreBtn.setAttribute('aria-haspopup', 'dialog');
+    moreBtn.setAttribute('aria-label', 'More drawing tools');
+    moreBtn.innerHTML = `<span class="btn__face">${icon('more', 26)}</span>`;
+    moreBtn.addEventListener('click', () => {
+      playPop();
+      openMoreSheet();
+    });
 
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
-    clearBtn.className = 'btn btn--icon btn--danger-soft btn--clear';
+    clearBtn.className = 'btn btn--icon btn--clear';
     clearBtn.dataset.action = 'clear';
     clearBtn.disabled = blank;
     clearBtn.setAttribute('aria-label', 'Hold to clear paper');
@@ -1689,52 +1830,15 @@ export function createDoodleMode(ctx) {
       '</span>';
     wireClearHoldButton(clearBtn);
 
-    const addStickerBtn = document.createElement('button');
-    addStickerBtn.type = 'button';
-    addStickerBtn.className = 'btn';
-    addStickerBtn.dataset.action = 'add-sticker';
-    addStickerBtn.setAttribute('aria-label', 'Add sticker to drawing');
-    addStickerBtn.innerHTML =
-      `<span class="btn__face" style="padding:0 6px;gap:4px;font-size:0.875rem;">${icon('stickers', 22)}<span class="btn__label">Sticker</span></span>`;
-    addStickerBtn.addEventListener('click', () => {
-      playPop();
-      showStampPicker = false;
-      renderOverlay();
-      openStickerLibrary?.((sticker) => {
-        enterStickerPlacement(sticker);
-      });
-    });
-
-    trayRefs = { undoBtn, redoBtn, clearBtn };
-    row2.append(undoBtn, redoBtn, clearBtn, addStickerBtn);
-
-    // --- Row 3: Short / Medium / Long paper silhouette chips ---
-    const row3 = document.createElement('div');
-    row3.className = 'tray__row';
-    row3.setAttribute('role', 'group');
-    row3.setAttribute('aria-label', 'Paper length');
-
-    const visibleLengths = getVisibleLengths();
-    for (const len of visibleLengths) {
-      const isSelected = draftHeight === len.rows;
-      const chip = document.createElement('button');
-      chip.type = 'button';
-      chip.className = 'btn chip';
-      chip.dataset.action = `length-${len.id}`;
-      chip.setAttribute('aria-pressed', String(isSelected));
-      chip.setAttribute('aria-label', `${len.name} paper, ${len.label}`);
-      chip.innerHTML =
-        '<span class="btn__face">' +
-          `<span class="length-chip__paper ${len.paperClass}" aria-hidden="true"></span>` +
-          `<span class="btn__label">${len.label}</span>` +
-        '</span>';
-      chip.addEventListener('click', () => {
-        requestLengthChange(len.rows, len.label, 'user');
-      });
-      row3.appendChild(chip);
+    leftGroup.append(moreBtn, clearBtn);
+    row2.appendChild(leftGroup);
+    if (printBtn) {
+      row2.appendChild(printBtn);
     }
 
-    trayEl.append(row1, row2, row3);
+    trayRefs = { toolBtns, undoBtn, moreBtn, clearBtn };
+    trayEl.append(row1, row2);
+    syncTrayStates();
   }
 
   // =========================================================================
@@ -1756,16 +1860,19 @@ export function createDoodleMode(ctx) {
         e.preventDefault();
         pendingCrop = null;
         renderOverlay();
-      } else if (showStampPicker) {
-        e.preventDefault();
-        showStampPicker = false;
-        renderOverlay();
       }
     } else if (e.key === 'Enter' && placement) {
       const tag = document.activeElement?.tagName;
       if (tag !== 'BUTTON') {
         e.preventDefault();
         commitStickerPlacement();
+      }
+    } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+      const tag = document.activeElement?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !placement) {
+        e.preventDefault();
+        if (e.shiftKey) performRedo();
+        else performUndo();
       }
     }
   }
@@ -1777,6 +1884,9 @@ export function createDoodleMode(ctx) {
   function mount() {
     if (mounted) return;
     mounted = true;
+
+    setTrayState?.('two');
+    setPrintHero?.(true);
 
     // Respect maxLengthMm if canvas is empty and currently exceeds cap
     const maxRows = getMaxAllowedRows();
@@ -1818,12 +1928,13 @@ export function createDoodleMode(ctx) {
     if (!mounted) return;
     cancelClearHold();
     cancelActiveStroke();
+    closePickerSheet?.();
     if (zoomOpen) {
       closeZoomEditor(false);
     }
     placement = null;
     pendingCrop = null;
-    showStampPicker = false;
+    renderedTrayMode = null;
     mounted = false;
 
     canvasEl.removeEventListener('pointerdown', onStagePointerDown);
@@ -1838,6 +1949,7 @@ export function createDoodleMode(ctx) {
       resizeObserver = null;
     }
 
+    detachSharedPrintBtn();
     if (overlayEl) overlayEl.innerHTML = '';
     if (trayEl) trayEl.innerHTML = '';
     trayRefs = {};
@@ -1870,6 +1982,7 @@ export function createDoodleMode(ctx) {
         applyDraftSize(largestAllowed.rows, true);
         recomputeEmptyAndNotify();
       } else if (mounted) {
+        closePickerSheet?.();
         pendingCrop = {
           targetRows: largestAllowed.rows,
           label: largestAllowed.label,
@@ -1879,7 +1992,6 @@ export function createDoodleMode(ctx) {
     }
 
     if (mounted) {
-      renderTray();
       renderOverlay();
     }
   }

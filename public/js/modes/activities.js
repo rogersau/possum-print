@@ -1,16 +1,18 @@
 /**
- * Play / Printable Mini Activities Mode for Possum Print
+ * Play / Printable Mini Activities Mode for Possum Print (v2)
  *
- * Implements Astra's Play mode spec:
- * - Row 1: 4 equal icon tabs (Maze, X/O, Finish, Dots)
- * - Row 2: Contextual difficulty / variant pills:
- *     - Maze: Easy (7×7), Medium (11×11), Hard (15×15)
- *     - X/O: 1 Grid (compact), 2 Grids (stacked), Championship (stacked)
- *     - Finish: 8 creative drawing prompts (Monster, Dino Hat, Treasure, Robot, Rocket, Possum, Pizza, Shield)
- *     - Dots: Dot-to-Dot (6 shapes) + Mirror Grid (4 symmetry shapes)
- * - Row 3: Full-width mint "Shuffle New One!" button (dice icon + label)
- * - Freezes `{ type, difficulty, variant, seed }` so Preview, Back, and Print
- *   ALWAYS produce the exact same activity!
+ * Implements Astra's v2 6-button, 2-row Play mode spec:
+ * - On mount: `setTrayState('two')` and `setPrintHero(false)` — mint Shuffle is the
+ *   sole raised `.btn--hero`, and PRINT is a calm flat green button.
+ * - Row 1 (`.tray__row--four`): 4 equal `.play-tab.btn.btn--tool` buttons:
+ *     Maze, X/O, Finish, Dots (only active tab gets mint selected accent).
+ * - Row 2 (`.tray__row--action.tray__row--play-action`):
+ *     Left group: Current Option pill (`.btn.btn--tool.btn--option`, compact label + chevron-down,
+ *       opens picker sheet with ONLY the active activity's choices) +
+ *       raised mint Shuffle hero (`.btn.btn--hero.btn--shuffle`, dice icon + label).
+ *     Right slot: shared `ctx.printBtn` (calm flat green).
+ * - Freezes `{ type, difficulty, variant, seed }` across preview, Back, and Print,
+ *   and respects `maxLengthMm`.
  */
 
 import { ACTIVITY_TYPES, renderActivityToCanvas } from '../content/activities.js';
@@ -21,9 +23,15 @@ import { icon } from '../ui/icons.js';
 const FONT_DISPLAY = '"Fredoka", "Nunito", system-ui, sans-serif';
 
 const MAZE_DIFFICULTIES = Object.freeze([
-  { id: 'easy', label: 'Easy (7×7)', ariaLabel: 'Easy 7 by 7 maze' },
-  { id: 'medium', label: 'Medium (11×11)', ariaLabel: 'Medium 11 by 11 maze' },
-  { id: 'hard', label: 'Hard (15×15)', ariaLabel: 'Hard 15 by 15 maze' },
+  { id: 'easy', shortLabel: 'Easy', label: 'Easy (7×7)', ariaLabel: 'Easy 7 by 7 maze' },
+  { id: 'medium', shortLabel: 'Medium', label: 'Medium (11×11)', ariaLabel: 'Medium 11 by 11 maze' },
+  { id: 'hard', shortLabel: 'Hard', label: 'Hard (15×15)', ariaLabel: 'Hard 15 by 15 maze' },
+]);
+
+const TICTACTOE_OPTIONS = Object.freeze([
+  { id: '1grid', shortLabel: '1 Grid', label: '1 Grid', ariaLabel: '1 compact grid' },
+  { id: '2grid', shortLabel: '2 Grids', label: '2 Grids', ariaLabel: '2 stacked grids' },
+  { id: 'champ', shortLabel: 'Champ', label: 'Championship', ariaLabel: '2 grids championship tally' },
 ]);
 
 const FINISH_SHORT_LABELS = Object.freeze([
@@ -117,7 +125,7 @@ function tabIcon(tabId) {
 
 /**
  * Compact 1-Grid Tic-Tac-Toe renderer (384x392 max) matching activities.js visual style.
- * Used when the child selects the "1 Grid" compact X/O pill.
+ * Used when the child selects the "1 Grid" compact X/O option.
  */
 function renderCompactSingleTicTacToe(canvas, maxHeightPx) {
   const width = T02_WIDTH_PX;
@@ -129,62 +137,62 @@ function renderCompactSingleTicTacToe(canvas, maxHeightPx) {
   canvas.width = width;
   canvas.height = height;
 
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
+  const cctx = canvas.getContext('2d');
+  if (!cctx) {
     return { width, height, title: 'Tic-Tac-Toe (1 Grid)' };
   }
 
   const traceRoundRect = (x, y, w, h, r) => {
     const rad = Math.max(0, Math.min(r, w / 2, h / 2));
-    ctx.beginPath();
-    ctx.moveTo(x + rad, y);
-    ctx.lineTo(x + w - rad, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-    ctx.lineTo(x + w, y + h - rad);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-    ctx.lineTo(x + rad, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-    ctx.lineTo(x, y + rad);
-    ctx.quadraticCurveTo(x, y, x + rad, y);
-    ctx.closePath();
+    cctx.beginPath();
+    cctx.moveTo(x + rad, y);
+    cctx.lineTo(x + w - rad, y);
+    cctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    cctx.lineTo(x + w, y + h - rad);
+    cctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    cctx.lineTo(x + rad, y + h);
+    cctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    cctx.lineTo(x, y + rad);
+    cctx.quadraticCurveTo(x, y, x + rad, y);
+    cctx.closePath();
   };
 
   // Opaque white paper background
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
+  cctx.fillStyle = '#ffffff';
+  cctx.fillRect(0, 0, width, height);
 
   // Outer crisp border
   traceRoundRect(10, 10, width - 20, height - 20, 14);
-  ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 4;
-  ctx.stroke();
+  cctx.strokeStyle = '#000000';
+  cctx.lineWidth = 4;
+  cctx.stroke();
 
   // Header banner
   const headerY = 20;
   const headerH = 44;
   traceRoundRect(14, headerY, width - 28, headerH, 12);
-  ctx.fillStyle = '#000000';
-  ctx.fill();
+  cctx.fillStyle = '#000000';
+  cctx.fill();
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = `700 23px ${FONT_DISPLAY}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('TIC-TAC-TOE', width / 2, headerY + headerH / 2 + 1);
+  cctx.fillStyle = '#ffffff';
+  cctx.font = `700 23px ${FONT_DISPLAY}`;
+  cctx.textAlign = 'center';
+  cctx.textBaseline = 'middle';
+  cctx.fillText('TIC-TAC-TOE', width / 2, headerY + headerH / 2 + 1);
 
   // White decorative X & O inside banner ends
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 3.5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(32, headerY + 13);
-  ctx.lineTo(50, headerY + 31);
-  ctx.moveTo(50, headerY + 13);
-  ctx.lineTo(32, headerY + 31);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(width - 41, headerY + 22, 9.5, 0, Math.PI * 2);
-  ctx.stroke();
+  cctx.strokeStyle = '#ffffff';
+  cctx.lineWidth = 3.5;
+  cctx.lineCap = 'round';
+  cctx.beginPath();
+  cctx.moveTo(32, headerY + 13);
+  cctx.lineTo(50, headerY + 31);
+  cctx.moveTo(50, headerY + 13);
+  cctx.lineTo(32, headerY + 31);
+  cctx.stroke();
+  cctx.beginPath();
+  cctx.arc(width - 41, headerY + 22, 9.5, 0, Math.PI * 2);
+  cctx.stroke();
 
   // Generous centered single 3x3 grid
   const scoreH = 54;
@@ -194,19 +202,19 @@ function renderCompactSingleTicTacToe(canvas, maxHeightPx) {
   const gridY = Math.floor(headerY + headerH + 14 + (availH - gridSize) / 2);
   const third = gridSize / 3;
 
-  ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 6;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(gridX + third, gridY);
-  ctx.lineTo(gridX + third, gridY + gridSize);
-  ctx.moveTo(gridX + third * 2, gridY);
-  ctx.lineTo(gridX + third * 2, gridY + gridSize);
-  ctx.moveTo(gridX, gridY + third);
-  ctx.lineTo(gridX + gridSize, gridY + third);
-  ctx.moveTo(gridX, gridY + third * 2);
-  ctx.lineTo(gridX + gridSize, gridY + third * 2);
-  ctx.stroke();
+  cctx.strokeStyle = '#000000';
+  cctx.lineWidth = 6;
+  cctx.lineCap = 'round';
+  cctx.beginPath();
+  cctx.moveTo(gridX + third, gridY);
+  cctx.lineTo(gridX + third, gridY + gridSize);
+  cctx.moveTo(gridX + third * 2, gridY);
+  cctx.lineTo(gridX + third * 2, gridY + gridSize);
+  cctx.moveTo(gridX, gridY + third);
+  cctx.lineTo(gridX + gridSize, gridY + third);
+  cctx.moveTo(gridX, gridY + third * 2);
+  cctx.lineTo(gridX + gridSize, gridY + third * 2);
+  cctx.stroke();
 
   // Compact X / O winner tally bar at bottom
   const scoreY = height - scoreH - 20;
@@ -214,32 +222,32 @@ function renderCompactSingleTicTacToe(canvas, maxHeightPx) {
   const scoreW = width - 48;
 
   traceRoundRect(scoreX, scoreY, scoreW, scoreH, 12);
-  ctx.fillStyle = '#ffffff';
-  ctx.fill();
-  ctx.lineWidth = 4;
-  ctx.stroke();
+  cctx.fillStyle = '#ffffff';
+  cctx.fill();
+  cctx.lineWidth = 4;
+  cctx.stroke();
 
-  ctx.beginPath();
-  ctx.moveTo(width / 2, scoreY);
-  ctx.lineTo(width / 2, scoreY + scoreH);
-  ctx.lineWidth = 3;
-  ctx.stroke();
+  cctx.beginPath();
+  cctx.moveTo(width / 2, scoreY);
+  cctx.lineTo(width / 2, scoreY + scoreH);
+  cctx.lineWidth = 3;
+  cctx.stroke();
 
-  ctx.fillStyle = '#000000';
-  ctx.font = `800 20px ${FONT_DISPLAY}`;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('X :', scoreX + 18, scoreY + scoreH / 2 + 1);
-  ctx.fillText('O :', width / 2 + 18, scoreY + scoreH / 2 + 1);
+  cctx.fillStyle = '#000000';
+  cctx.font = `800 20px ${FONT_DISPLAY}`;
+  cctx.textAlign = 'left';
+  cctx.textBaseline = 'middle';
+  cctx.fillText('X :', scoreX + 18, scoreY + scoreH / 2 + 1);
+  cctx.fillText('O :', width / 2 + 18, scoreY + scoreH / 2 + 1);
 
   for (let i = 0; i < 3; i++) {
-    ctx.beginPath();
-    ctx.arc(scoreX + 68 + i * 28, scoreY + scoreH / 2, 9, 0, Math.PI * 2);
-    ctx.lineWidth = 2.8;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(width / 2 + 68 + i * 28, scoreY + scoreH / 2, 9, 0, Math.PI * 2);
-    ctx.stroke();
+    cctx.beginPath();
+    cctx.arc(scoreX + 68 + i * 28, scoreY + scoreH / 2, 9, 0, Math.PI * 2);
+    cctx.lineWidth = 2.8;
+    cctx.stroke();
+    cctx.beginPath();
+    cctx.arc(width / 2 + 68 + i * 28, scoreY + scoreH / 2, 9, 0, Math.PI * 2);
+    cctx.stroke();
   }
 
   return { width, height, title: 'Tic-Tac-Toe (1 Grid)' };
@@ -257,6 +265,11 @@ export function createActivitiesMode(ctx) {
     canvasEl,
     overlayEl,
     trayEl,
+    printBtn,
+    setTrayState,
+    setPrintHero,
+    openPickerSheet,
+    closePickerSheet,
     getSettings,
     onStateChange,
     fitPaper,
@@ -283,6 +296,11 @@ export function createActivitiesMode(ctx) {
   let seed = generateSeed();
   let lastRenderedTitle = 'Maze';
   let mounted = false;
+  let optionsSheetOpen = false;
+
+  // Stable DOM refs kept mounted so picker sheet focus restoration always hits the opener!
+  let tabBtnMap = new Map();
+  let optionBtnEl = null;
 
   function getMaxHeightPx() {
     const settings = getSettings?.() || {};
@@ -295,6 +313,12 @@ export function createActivitiesMode(ctx) {
       return tictactoeMode === 'champ' ? 1 : 0;
     }
     return variantByType[activityType] || 0;
+  }
+
+  function detachPrintBtn() {
+    if (printBtn && trayEl && trayEl.contains(printBtn)) {
+      printBtn.remove();
+    }
   }
 
   function renderToTargetCanvas(targetCanvas) {
@@ -324,13 +348,54 @@ export function createActivitiesMode(ctx) {
     onStateChange?.();
   }
 
-  function scrollActiveChipIntoView(railEl) {
-    const active =
-      railEl?.querySelector('[data-role="variant"][aria-pressed="true"]') ||
-      railEl?.querySelector('[aria-pressed="true"]');
-    if (active && typeof active.scrollIntoView === 'function') {
-      active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  // --- Option Pill Label Helpers ---
+
+  function getOptionSummary() {
+    if (activeTab === 'maze') {
+      const diff = MAZE_DIFFICULTIES.find((d) => d.id === difficulty) || MAZE_DIFFICULTIES[1];
+      return {
+        label: diff.shortLabel,
+        ariaLabel: `Maze size: ${diff.label}. Tap to change.`,
+      };
     }
+
+    if (activeTab === 'tictactoe') {
+      const opt = TICTACTOE_OPTIONS.find((o) => o.id === tictactoeMode) || TICTACTOE_OPTIONS[1];
+      return {
+        label: opt.shortLabel,
+        ariaLabel: `Tic-Tac-Toe layout: ${opt.label}. Tap to change.`,
+      };
+    }
+
+    if (activeTab === 'finish-it') {
+      const idx = variantByType['finish-it'] || 0;
+      const metaVariants = getActivityMeta('finish-it').variants || FINISH_SHORT_LABELS;
+      const shortLabel = FINISH_SHORT_LABELS[idx] || FINISH_SHORT_LABELS[0];
+      const fullLabel = metaVariants[idx] || shortLabel;
+      return {
+        label: shortLabel,
+        ariaLabel: `Finish the drawing prompt: ${fullLabel}. Tap to change.`,
+      };
+    }
+
+    if (dotsSubMode === 'symmetry') {
+      const idx = variantByType.symmetry || 0;
+      const metaVariants = getActivityMeta('symmetry').variants || SYMMETRY_SHORT_LABELS;
+      const fullLabel = metaVariants[idx] || SYMMETRY_SHORT_LABELS[idx] || 'Mirror';
+      return {
+        label: 'Mirror',
+        ariaLabel: `Mirror Symmetry: ${fullLabel}. Tap to change.`,
+      };
+    }
+
+    const idx = variantByType.dots || 0;
+    const metaVariants = getActivityMeta('dots').variants || DOTS_SHORT_LABELS;
+    const shortLabel = DOTS_SHORT_LABELS[idx] || DOTS_SHORT_LABELS[0];
+    const fullLabel = metaVariants[idx] || shortLabel;
+    return {
+      label: shortLabel,
+      ariaLabel: `Dot-to-Dot puzzle: ${fullLabel}. Tap to change.`,
+    };
   }
 
   // --- Shuffle Handler (Explicit User Action Only) ---
@@ -362,17 +427,16 @@ export function createActivitiesMode(ctx) {
       seed = generateSeed(seed);
     }
 
-    renderTray();
+    syncTrayControls();
     renderStage();
   }
 
-  // --- Tray Rendering (3 Rows) ---
+  // --- Contextual Activity Options Picker Sheet (ONLY active activity's choices!) ---
 
-  function createChip({ label, ariaLabel, pressed, role, onClick }) {
+  function createPickerChip({ label, ariaLabel, pressed, onClick }) {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'btn chip';
-    if (role) btn.dataset.role = role;
+    btn.className = 'btn btn--tool chip';
     btn.setAttribute('aria-pressed', String(Boolean(pressed)));
     if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
     btn.innerHTML =
@@ -384,13 +448,227 @@ export function createActivitiesMode(ctx) {
     return btn;
   }
 
-  function renderTray() {
-    if (!trayEl || !mounted) return;
-    trayEl.innerHTML = '';
+  function openOptionsSheet() {
+    if (!mounted || typeof openPickerSheet !== 'function') return;
+    playPop();
+    optionsSheetOpen = true;
 
-    // --- Row 1: 4 Equal Icon Tabs (Maze, X/O, Finish, Dots) ---
+    let sheetTitle = 'Activity Options';
+    if (activeTab === 'maze') sheetTitle = 'Maze Size';
+    else if (activeTab === 'tictactoe') sheetTitle = 'Tic-Tac-Toe';
+    else if (activeTab === 'finish-it') sheetTitle = 'Finish the Drawing';
+    else if (activeTab === 'dots') sheetTitle = 'Dots & Mirror';
+
+    openPickerSheet({
+      title: sheetTitle,
+      renderBody(bodyEl, close) {
+        bodyEl.innerHTML = '';
+
+        if (activeTab === 'maze') {
+          const group = document.createElement('div');
+          group.className = 'picker-section';
+
+          const wrap = document.createElement('div');
+          wrap.className = 'picker-row';
+          wrap.setAttribute('role', 'group');
+          wrap.setAttribute('aria-label', 'Maze difficulty');
+
+          for (const diff of MAZE_DIFFICULTIES) {
+            wrap.appendChild(
+              createPickerChip({
+                label: diff.label,
+                ariaLabel: diff.ariaLabel,
+                pressed: difficulty === diff.id,
+                onClick: () => {
+                  playPop();
+                  difficulty = diff.id;
+                  syncTrayControls();
+                  renderStage();
+                  close();
+                },
+              })
+            );
+          }
+
+          group.appendChild(wrap);
+          bodyEl.appendChild(group);
+          return;
+        }
+
+        if (activeTab === 'tictactoe') {
+          const group = document.createElement('div');
+          group.className = 'picker-section';
+
+          const wrap = document.createElement('div');
+          wrap.className = 'picker-row';
+          wrap.setAttribute('role', 'group');
+          wrap.setAttribute('aria-label', 'Tic-Tac-Toe layout');
+
+          for (const opt of TICTACTOE_OPTIONS) {
+            wrap.appendChild(
+              createPickerChip({
+                label: opt.label,
+                ariaLabel: opt.ariaLabel,
+                pressed: tictactoeMode === opt.id,
+                onClick: () => {
+                  playPop();
+                  tictactoeMode = opt.id;
+                  variantByType.tictactoe = opt.id === 'champ' ? 1 : 0;
+                  syncTrayControls();
+                  renderStage();
+                  close();
+                },
+              })
+            );
+          }
+
+          group.appendChild(wrap);
+          bodyEl.appendChild(group);
+          return;
+        }
+
+        if (activeTab === 'finish-it') {
+          const group = document.createElement('div');
+          group.className = 'picker-section';
+
+          const wrap = document.createElement('div');
+          wrap.className = 'picker-row';
+          wrap.setAttribute('role', 'group');
+          wrap.setAttribute('aria-label', 'Finish It drawing prompts');
+
+          const metaVariants = getActivityMeta('finish-it').variants || FINISH_SHORT_LABELS;
+          const count = Math.min(FINISH_SHORT_LABELS.length, metaVariants.length);
+
+          for (let i = 0; i < count; i++) {
+            wrap.appendChild(
+              createPickerChip({
+                label: metaVariants[i] || FINISH_SHORT_LABELS[i],
+                ariaLabel: metaVariants[i] || FINISH_SHORT_LABELS[i],
+                pressed: variantByType['finish-it'] === i,
+                onClick: () => {
+                  playPop();
+                  variantByType['finish-it'] = i;
+                  syncTrayControls();
+                  renderStage();
+                  close();
+                },
+              })
+            );
+          }
+
+          group.appendChild(wrap);
+          bodyEl.appendChild(group);
+          return;
+        }
+
+        // Active tab === 'dots': 6 Dot-to-Dot shapes + 4 Mirror Symmetry shapes
+        const dotsGroup = document.createElement('div');
+        dotsGroup.className = 'picker-section';
+
+        const dotsHeading = document.createElement('div');
+        dotsHeading.className = 'picker-section__label';
+        dotsHeading.textContent = 'Dot-to-Dot';
+        dotsGroup.appendChild(dotsHeading);
+
+        const dotsWrap = document.createElement('div');
+        dotsWrap.className = 'picker-row';
+        dotsWrap.setAttribute('role', 'group');
+        dotsWrap.setAttribute('aria-label', 'Dot-to-Dot shapes');
+
+        const dotMetaVariants = getActivityMeta('dots').variants || DOTS_SHORT_LABELS;
+        const dotCount = Math.min(DOTS_SHORT_LABELS.length, dotMetaVariants.length);
+
+        for (let i = 0; i < dotCount; i++) {
+          dotsWrap.appendChild(
+            createPickerChip({
+              label: dotMetaVariants[i] || DOTS_SHORT_LABELS[i],
+              ariaLabel: `Dot-to-Dot ${dotMetaVariants[i] || DOTS_SHORT_LABELS[i]}`,
+              pressed: dotsSubMode === 'dots' && variantByType.dots === i,
+              onClick: () => {
+                playPop();
+                dotsSubMode = 'dots';
+                activityType = 'dots';
+                variantByType.dots = i;
+                syncTrayControls();
+                renderStage();
+                close();
+              },
+            })
+          );
+        }
+        dotsGroup.appendChild(dotsWrap);
+        bodyEl.appendChild(dotsGroup);
+
+        const mirrorGroup = document.createElement('div');
+        mirrorGroup.className = 'picker-section';
+
+        const mirrorHeading = document.createElement('div');
+        mirrorHeading.className = 'picker-section__label';
+        mirrorHeading.textContent = 'Mirror Symmetry';
+        mirrorGroup.appendChild(mirrorHeading);
+
+        const mirrorWrap = document.createElement('div');
+        mirrorWrap.className = 'picker-row';
+        mirrorWrap.setAttribute('role', 'group');
+        mirrorWrap.setAttribute('aria-label', 'Mirror symmetry shapes');
+
+        const symMetaVariants = getActivityMeta('symmetry').variants || SYMMETRY_SHORT_LABELS;
+        const symCount = Math.min(SYMMETRY_SHORT_LABELS.length, symMetaVariants.length);
+
+        for (let i = 0; i < symCount; i++) {
+          mirrorWrap.appendChild(
+            createPickerChip({
+              label: symMetaVariants[i] || SYMMETRY_SHORT_LABELS[i],
+              ariaLabel: `Mirror Symmetry ${symMetaVariants[i] || SYMMETRY_SHORT_LABELS[i]}`,
+              pressed: dotsSubMode === 'symmetry' && variantByType.symmetry === i,
+              onClick: () => {
+                playPop();
+                dotsSubMode = 'symmetry';
+                activityType = 'symmetry';
+                variantByType.symmetry = i;
+                syncTrayControls();
+                renderStage();
+                close();
+              },
+            })
+          );
+        }
+        mirrorGroup.appendChild(mirrorWrap);
+        bodyEl.appendChild(mirrorGroup);
+      },
+      onClose() {
+        optionsSheetOpen = false;
+      },
+    });
+  }
+
+  // --- Tray Rendering (6-Button, 2-Row Layout with In-Place Updates) ---
+
+  function syncTrayControls() {
+    for (const [tabId, btn] of tabBtnMap.entries()) {
+      btn.setAttribute('aria-selected', String(activeTab === tabId));
+    }
+
+    if (optionBtnEl) {
+      const summary = getOptionSummary();
+      optionBtnEl.setAttribute('aria-label', summary.ariaLabel);
+      optionBtnEl.innerHTML =
+        `<span class="btn__face">` +
+          `<span class="btn__label">${summary.label}</span>` +
+          `${icon('chevron-down', 18)}` +
+        `</span>`;
+    }
+  }
+
+  function buildTray() {
+    if (!trayEl || !mounted) return;
+    detachPrintBtn();
+    trayEl.innerHTML = '';
+    tabBtnMap.clear();
+
+    // --- Row 1: 4 Equal Activity Tabs (Maze, X/O, Finish, Dots) ---
     const tabRow = document.createElement('div');
-    tabRow.className = 'tray__row';
+    tabRow.className = 'tray__row tray__row--four';
     tabRow.setAttribute('role', 'tablist');
     tabRow.setAttribute('aria-label', 'Activity type');
 
@@ -398,7 +676,7 @@ export function createActivitiesMode(ctx) {
       const isSelected = activeTab === tab.id;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn play-tab';
+      btn.className = 'btn btn--tool play-tab';
       btn.dataset.action = 'select-activity-tab';
       btn.dataset.tab = tab.id;
       btn.setAttribute('role', 'tab');
@@ -412,190 +690,62 @@ export function createActivitiesMode(ctx) {
         playPop();
         activeTab = tab.id;
         activityType = tab.id === 'dots' ? dotsSubMode : tab.id;
-        renderTray();
+        syncTrayControls();
         renderStage();
       });
 
+      tabBtnMap.set(tab.id, btn);
       tabRow.appendChild(btn);
     }
-    trayEl.appendChild(tabRow);
 
-    // --- Row 2: Contextual Difficulty / Variant Pills ---
-    const subRow = document.createElement('div');
-    subRow.className = 'tray__row rail';
-    subRow.setAttribute('role', 'group');
+    // --- Row 2: [ Current Option Pill | Raised Mint Shuffle Hero ] + Flat Green PRINT ---
+    const actionRow = document.createElement('div');
+    actionRow.className = 'tray__row tray__row--action tray__row--play-action';
 
-    if (activeTab === 'maze') {
-      subRow.setAttribute('aria-label', 'Maze difficulty');
-      for (const diff of MAZE_DIFFICULTIES) {
-        subRow.appendChild(
-          createChip({
-            label: diff.label,
-            ariaLabel: diff.ariaLabel,
-            pressed: difficulty === diff.id,
-            onClick: () => {
-              if (difficulty === diff.id) return;
-              playPop();
-              difficulty = diff.id;
-              renderTray();
-              renderStage();
-            },
-          })
-        );
-      }
-    } else if (activeTab === 'tictactoe') {
-      subRow.setAttribute('aria-label', 'Tic-Tac-Toe layout');
-      const xoOptions = [
-        { id: '1grid', label: '1 Grid', ariaLabel: '1 compact grid' },
-        { id: '2grid', label: '2 Grids', ariaLabel: '2 stacked grids' },
-        { id: 'champ', label: 'Championship', ariaLabel: '2 grids championship tally' },
-      ];
-      for (const opt of xoOptions) {
-        subRow.appendChild(
-          createChip({
-            label: opt.label,
-            ariaLabel: opt.ariaLabel,
-            pressed: tictactoeMode === opt.id,
-            onClick: () => {
-              if (tictactoeMode === opt.id) return;
-              playPop();
-              tictactoeMode = opt.id;
-              variantByType.tictactoe = opt.id === 'champ' ? 1 : 0;
-              renderTray();
-              renderStage();
-            },
-          })
-        );
-      }
-    } else if (activeTab === 'finish-it') {
-      subRow.setAttribute('aria-label', 'Finish It drawing prompt');
-      const metaVariants = getActivityMeta('finish-it').variants || FINISH_SHORT_LABELS;
-      const count = Math.min(FINISH_SHORT_LABELS.length, metaVariants.length);
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'tray__left tray__left--play';
 
-      for (let i = 0; i < count; i++) {
-        subRow.appendChild(
-          createChip({
-            label: FINISH_SHORT_LABELS[i],
-            ariaLabel: metaVariants[i] || FINISH_SHORT_LABELS[i],
-            pressed: variantByType['finish-it'] === i,
-            onClick: () => {
-              if (variantByType['finish-it'] === i) return;
-              playPop();
-              variantByType['finish-it'] = i;
-              renderTray();
-              renderStage();
-            },
-          })
-        );
-      }
-    } else if (activeTab === 'dots') {
-      subRow.setAttribute('aria-label', 'Dot-to-Dot and Mirror Grid options');
-
-      // Sub-mode selector: Dot-to-Dot vs Mirror Grid
-      subRow.appendChild(
-        createChip({
-          label: 'Dot-to-Dot',
-          ariaLabel: 'Dot-to-Dot puzzles',
-          pressed: dotsSubMode === 'dots',
-          onClick: () => {
-            if (dotsSubMode === 'dots') return;
-            playPop();
-            dotsSubMode = 'dots';
-            activityType = 'dots';
-            renderTray();
-            renderStage();
-          },
-        })
-      );
-
-      subRow.appendChild(
-        createChip({
-          label: 'Mirror Grid',
-          ariaLabel: 'Mirror draw symmetry grid',
-          pressed: dotsSubMode === 'symmetry',
-          onClick: () => {
-            if (dotsSubMode === 'symmetry') return;
-            playPop();
-            dotsSubMode = 'symmetry';
-            activityType = 'symmetry';
-            renderTray();
-            renderStage();
-          },
-        })
-      );
-
-      // Shape variant pills for whichever sub-mode is active
-      if (dotsSubMode === 'dots') {
-        const metaVariants = getActivityMeta('dots').variants || DOTS_SHORT_LABELS;
-        const count = Math.min(DOTS_SHORT_LABELS.length, metaVariants.length);
-        for (let i = 0; i < count; i++) {
-          subRow.appendChild(
-            createChip({
-              label: DOTS_SHORT_LABELS[i],
-              ariaLabel: `Dot-to-Dot ${metaVariants[i] || DOTS_SHORT_LABELS[i]}`,
-              pressed: variantByType.dots === i,
-              role: 'variant',
-              onClick: () => {
-                if (variantByType.dots === i) return;
-                playPop();
-                variantByType.dots = i;
-                renderTray();
-                renderStage();
-              },
-            })
-          );
-        }
-      } else {
-        const metaVariants = getActivityMeta('symmetry').variants || SYMMETRY_SHORT_LABELS;
-        const count = Math.min(SYMMETRY_SHORT_LABELS.length, metaVariants.length);
-        for (let i = 0; i < count; i++) {
-          subRow.appendChild(
-            createChip({
-              label: SYMMETRY_SHORT_LABELS[i],
-              ariaLabel: `Mirror Grid ${metaVariants[i] || SYMMETRY_SHORT_LABELS[i]}`,
-              pressed: variantByType.symmetry === i,
-              role: 'variant',
-              onClick: () => {
-                if (variantByType.symmetry === i) return;
-                playPop();
-                variantByType.symmetry = i;
-                renderTray();
-                renderStage();
-              },
-            })
-          );
-        }
-      }
-    }
-
-    trayEl.appendChild(subRow);
-
-    // --- Row 3: Full-Width Mint "Shuffle New One!" Button (Dice Icon + Label) ---
-    const shuffleRow = document.createElement('div');
-    shuffleRow.className = 'tray__row';
+    optionBtnEl = document.createElement('button');
+    optionBtnEl.type = 'button';
+    optionBtnEl.className = 'btn btn--tool btn--option';
+    optionBtnEl.dataset.action = 'open-activity-options';
+    optionBtnEl.setAttribute('aria-haspopup', 'dialog');
+    optionBtnEl.addEventListener('click', openOptionsSheet);
 
     const shuffleBtn = document.createElement('button');
     shuffleBtn.type = 'button';
-    shuffleBtn.className = 'btn btn--shuffle btn--full';
+    shuffleBtn.className = 'btn btn--hero btn--shuffle';
     shuffleBtn.dataset.action = 'shuffle-activity';
+    shuffleBtn.setAttribute('aria-label', 'Shuffle New One!');
     shuffleBtn.innerHTML =
-      `<span class="btn__face">${icon('play', 26)}<span>Shuffle New One!</span></span>`;
+      `<span class="btn__face">${icon('play', 24)}<span class="btn__label btn--shuffle__label">New</span></span>`;
     shuffleBtn.addEventListener('click', handleShuffle);
 
-    shuffleRow.appendChild(shuffleBtn);
-    trayEl.appendChild(shuffleRow);
+    leftGroup.append(optionBtnEl, shuffleBtn);
+    actionRow.appendChild(leftGroup);
 
-    // Keep active variant pill visible inside scrollable rail
-    requestAnimationFrame(() => scrollActiveChipIntoView(subRow));
+    if (printBtn) {
+      printBtn.hidden = false;
+      actionRow.appendChild(printBtn);
+    }
+
+    trayEl.append(tabRow, actionRow);
+    syncTrayControls();
   }
 
   // --- Public Mode Contract ---
 
   function mount() {
     mounted = true;
+    optionsSheetOpen = false;
     if (overlayEl) overlayEl.innerHTML = '';
-    renderTray();
+
+    setTrayState?.('two');
+    setPrintHero?.(false);
+
+    buildTray();
     renderStage();
+
     // Re-render once with the same frozen seed when local fonts finish loading
     document.fonts?.ready?.then(() => {
       if (mounted) renderStage();
@@ -604,6 +754,16 @@ export function createActivitiesMode(ctx) {
 
   function unmount() {
     mounted = false;
+    if (optionsSheetOpen) {
+      closePickerSheet?.();
+      optionsSheetOpen = false;
+    }
+
+    detachPrintBtn();
+    setPrintHero?.(true);
+    tabBtnMap.clear();
+    optionBtnEl = null;
+
     if (overlayEl) overlayEl.innerHTML = '';
     if (trayEl) trayEl.innerHTML = '';
   }

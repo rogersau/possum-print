@@ -1,17 +1,20 @@
 /**
- * Stickers Mode for Possum Print
+ * Stickers Mode for Possum Print (v2 Simplified Studio)
  *
- * Implements Astra's Stickers mode spec:
+ * Implements Astra's v2 progressive-disclosure 2-row tray with ZERO paper jump:
  * - 384 x H thermal paper canvas (default 480px = 6 cm, respecting maxLengthMm)
+ * - NEVER auto-opens the Sticker Library on empty visit; shows calm centered hint ("Tap Add Sticker!")
+ *   and opens the library when tapping Add Sticker or the empty white paper
+ * - Idle state (2 rows, 128px):
+ *   - Row 1 (.tray__row.tray__row--stickers-idle): flat sunny yellow Add button + up to 3 recent 56px stamp tiles
+ *     (3rd tile carries .recent-thumb--extra so CSS hides it below 360px leaving 2 recents cleanly)
+ *   - Row 2 (.tray__row.tray__row--action): Frame button (opens Choose a Frame picker sheet + Zoom) + shared PRINT hero
+ * - Selected state (replaces controls in the EXACT same 128px height):
+ *   - Row 1 (.tray__row.tray__row--five): 5 equal icon tools — Bigger (+15%), Smaller (-15%), Rotate (+15°), Flip, Delete (with Undo toast!)
+ *   - Row 2 (.tray__row.tray__row--action): Move (opens Move Sticker sheet with nudge arrows, Center, To Front, Zoom) + Done (quiet) + shared PRINT hero
  * - Direct canvas manipulation: tap topmost hit to select, drag to move (clamped),
  *   two-finger pinch to scale & rotate around midpoint, tap blank to deselect
- * - Dashed selection box rendered strictly inside overlayEl (never painted into canvas pixels)
- * - Row 1: Add Sticker (shared library), Frame (inline preview rail incl. None), Magnifier (zoom view)
- * - Row 2: 64px selection action tiles: Bigger (+15%), Smaller (-15%), Rotate (+15°), Flip,
- *   Move/Nudge (arrow pad + Bring to Front), Delete (danger-soft with Undo toast!), Undo (always enabled when available)
- * - Row 3: Recent 56px sticker thumbnails rail (seeded with 6 fun defaults for one-tap stamping!)
- *   swaps cleanly to Frame previews rail when Frame button is toggled
- * - Crisp B&W export via getExport() with zero selection chrome
+ * - Dashed .sticker-selection strictly inside overlayEl (never painted into exported canvas pixels)
  */
 
 import { getStickerById, svgToImage } from '../content/stickers.js';
@@ -44,10 +47,6 @@ function cloneItems(list) {
   return list.map((item) => ({ ...item }));
 }
 
-function rotatedArrowIcon(deg) {
-  return `<span style="display:inline-flex;transform:rotate(${deg}deg);" aria-hidden="true">${icon('chevron-right', 26)}</span>`;
-}
-
 /**
  * Create the Stickers creative mode controller.
  *
@@ -61,6 +60,11 @@ export function createStickersMode(ctx) {
     overlayEl,
     trayEl,
     zoomDialogEl,
+    printBtn,
+    setTrayState,
+    setPrintHero,
+    openPickerSheet,
+    closePickerSheet,
     getSettings,
     onStateChange,
     onToast,
@@ -82,14 +86,10 @@ export function createStickersMode(ctx) {
 
   // Mounted & transient UI state
   let mounted = false;
-  let hasAutoOpenedOnEmpty = false;
-  let autoOpenRafId = 0;
-  let showFramePicker = false;
-  let showMovePad = false;
   let resizeObserver = null;
-  let undoBannerTimer = 0;
-  let undoBannerVisible = false;
   let pendingResizeHeight = null;
+  let renderedTrayMode = null; // 'idle' | 'selected' | null
+  let trayRefs = {};
 
   // Pointer gesture tracking on stage canvas
   const activePointers = new Map();
@@ -222,25 +222,14 @@ export function createStickersMode(ctx) {
   }
 
   // =========================================================================
-  // Sticker Actions (Add, Transform, Delete, Undo, Frame)
+  // Sticker Actions (Add, Transform, Delete, Deselect, Undo, Frame)
   // =========================================================================
 
-  function clearUndoBanner() {
-    if (undoBannerTimer) {
-      clearTimeout(undoBannerTimer);
-      undoBannerTimer = 0;
+  function focusAddButton() {
+    const addBtn = trayRefs.addBtn || trayEl?.querySelector('[data-action="add-sticker"]');
+    if (addBtn && addBtn.isConnected) {
+      addBtn.focus({ preventScroll: true });
     }
-    undoBannerVisible = false;
-  }
-
-  function showUndoBanner() {
-    clearUndoBanner();
-    undoBannerVisible = true;
-    undoBannerTimer = setTimeout(() => {
-      undoBannerVisible = false;
-      undoBannerTimer = 0;
-      if (mounted) renderOverlay();
-    }, 5500);
   }
 
   async function addStickerFromSelection(rawSticker) {
@@ -256,16 +245,15 @@ export function createStickersMode(ctx) {
     if (!sticker) return;
 
     const img = await ensureImageLoaded(sticker.id);
-    if (!img) {
-      playError();
-      onToast?.('Could not load sticker.');
+    if (!img || !mounted) {
+      if (!img) {
+        playError();
+        onToast?.('Could not load sticker.');
+      }
       return;
     }
 
     pushUndo(captureUndoSnapshot());
-    clearUndoBanner();
-    showFramePicker = false;
-    showMovePad = false;
 
     const baseSize = Math.round(T02_WIDTH_PX * 0.6); // 230px (~60% paper width)
     const fittedSize = Math.min(baseSize, Math.round(canvasHeight * 0.72));
@@ -315,11 +303,10 @@ export function createStickersMode(ctx) {
     if (changed === false) return;
     clampItemToCanvas(item);
     pushUndo(before);
-    clearUndoBanner();
     soundFn();
     renderCanvas();
     renderOverlay();
-    renderTray();
+    syncSelectedTrayStates();
     onStateChange?.();
   }
 
@@ -335,8 +322,18 @@ export function createStickersMode(ctx) {
     playPop();
     renderCanvas();
     renderOverlay();
-    renderTray();
     onToast?.('Brought to front!');
+  }
+
+  function deselectSticker(returnFocus = true) {
+    if (selectedId === null) return;
+    selectedId = null;
+    playPop();
+    renderOverlay();
+    renderTray();
+    if (returnFocus) {
+      focusAddButton();
+    }
   }
 
   function deleteSelected() {
@@ -345,20 +342,22 @@ export function createStickersMode(ctx) {
     pushUndo(captureUndoSnapshot());
     items.splice(idx, 1);
     selectedId = null;
-    showMovePad = false;
     playUndo();
-    showUndoBanner();
     renderCanvas();
     renderOverlay();
     renderTray();
+    focusAddButton();
     onStateChange?.();
-    onToast?.('Sticker deleted — tap Undo to bring it back!');
+    onToast?.('Sticker deleted', {
+      actionLabel: 'Undo',
+      onAction: () => performUndo(),
+    });
   }
 
   function performUndo() {
     if (undoStack.length === 0) return;
     const prev = undoStack.pop();
-    clearUndoBanner();
+    const hadSelection = Boolean(selectedId);
     items = cloneItems(prev.items);
     frameId = prev.frameId;
     selectedId = prev.selectedId;
@@ -366,29 +365,27 @@ export function createStickersMode(ctx) {
       canvasHeight = prev.canvasHeight;
       syncCanvasDimensions();
     }
-    if (!getSelectedItem()) {
-      showMovePad = false;
-    }
     playUndo();
-    // Preload any restored sticker images
     for (const it of items) {
       ensureImageLoaded(it.stickerId);
     }
     renderCanvas();
     renderOverlay();
     renderTray();
+    if (hadSelection && !selectedId) {
+      focusAddButton();
+    }
     onStateChange?.();
   }
 
   function selectFrame(nextFrameId) {
     if (frameId === nextFrameId) return;
     pushUndo(captureUndoSnapshot());
-    clearUndoBanner();
     frameId = nextFrameId;
     playPop();
     renderCanvas();
     renderOverlay();
-    renderTray();
+    syncIdleTrayStates();
     onStateChange?.();
   }
 
@@ -481,23 +478,22 @@ export function createStickersMode(ctx) {
       if (hit) {
         const changedSelection = selectedId !== hit.id;
         selectedId = hit.id;
-        clearUndoBanner();
         if (changedSelection) {
           playPop();
         }
         initGestureFromActivePointers(null);
         renderOverlay();
-        renderTray();
+        if (renderedTrayMode !== 'selected') {
+          renderTray();
+        } else {
+          syncSelectedTrayStates();
+        }
       } else {
         gestureState = null;
         if (selectedId !== null) {
-          selectedId = null;
-          showMovePad = false;
-          playPop();
-          renderOverlay();
-          renderTray();
+          deselectSticker(true);
         } else if (items.length === 0) {
-          // Quick tap on empty paper opens sticker library
+          // Tapping empty white paper opens the Sticker Library
           activePointers.delete(e.pointerId);
           playPop();
           openPicker();
@@ -586,7 +582,7 @@ export function createStickersMode(ctx) {
     if (activePointers.size === 0 && gestureState) {
       if (gestureState.changed) {
         pushUndo(gestureState.beforeSnapshot);
-        renderTray();
+        syncSelectedTrayStates();
         onStateChange?.();
       }
       gestureState = null;
@@ -594,7 +590,7 @@ export function createStickersMode(ctx) {
   }
 
   // =========================================================================
-  // Overlay Rendering (Empty State, Dashed Selection Box, Undo Toast, Resize Prompt)
+  // Overlay Rendering (Empty State, Dashed Selection Box, Resize Prompt)
   // =========================================================================
 
   let selectionBoxEl = null;
@@ -638,7 +634,7 @@ export function createStickersMode(ctx) {
 
     const m = getPaperMetricsInOverlay();
 
-    // 1. Empty paper hint (NEVER inside canvas pixels)
+    // 1. Calm centered empty paper hint (NEVER inside canvas pixels)
     if (items.length === 0 && frameId === 'none' && !pendingResizeHeight) {
       const empty = document.createElement('div');
       empty.className = 'paper__empty';
@@ -652,7 +648,7 @@ export function createStickersMode(ctx) {
       }
       empty.innerHTML =
         `<span class="paper__empty-icon" aria-hidden="true">${icon('stickers', 48)}</span>` +
-        '<p class="paper__empty-text">Tap Add Sticker to pick one!</p>';
+        '<p class="paper__empty-text">Tap Add Sticker!</p>';
       overlayEl.appendChild(empty);
     }
 
@@ -672,31 +668,7 @@ export function createStickersMode(ctx) {
       positionSelectionBox();
     }
 
-    // 3. Inline Undo pill right after Delete
-    if (undoBannerVisible && undoStack.length > 0 && !pendingResizeHeight) {
-      const pill = document.createElement('div');
-      pill.className = 'toast toast--visible toast--action';
-      pill.setAttribute('role', 'status');
-      pill.style.bottom = '10px';
-      pill.style.pointerEvents = 'auto';
-
-      const msg = document.createElement('span');
-      msg.textContent = 'Sticker removed';
-
-      const undoActionBtn = document.createElement('button');
-      undoActionBtn.type = 'button';
-      undoActionBtn.className = 'toast__btn';
-      undoActionBtn.dataset.action = 'undo-delete';
-      undoActionBtn.textContent = 'Undo';
-      undoActionBtn.addEventListener('click', () => {
-        performUndo();
-      });
-
-      pill.append(msg, undoActionBtn);
-      overlayEl.appendChild(pill);
-    }
-
-    // 4. Gentle resize confirmation if parent lowered maxLengthMm below active non-empty canvas
+    // 3. Gentle resize confirmation if parent lowered maxLengthMm below active non-empty canvas
     if (pendingResizeHeight) {
       const card = document.createElement('div');
       card.className = 'preview-alert';
@@ -723,7 +695,7 @@ export function createStickersMode(ctx) {
 
       const keepBtn = document.createElement('button');
       keepBtn.type = 'button';
-      keepBtn.className = 'btn';
+      keepBtn.className = 'btn btn--tool';
       keepBtn.innerHTML = `<span class="btn__face">${icon('close', 20)}<span class="btn__label">Keep</span></span>`;
       keepBtn.addEventListener('click', () => {
         playPop();
@@ -733,7 +705,7 @@ export function createStickersMode(ctx) {
 
       const fitBtn = document.createElement('button');
       fitBtn.type = 'button';
-      fitBtn.className = 'btn btn--primary';
+      fitBtn.className = 'btn btn--fill';
       fitBtn.innerHTML = `<span class="btn__face">${icon('check', 20)}<span class="btn__label">Fit</span></span>`;
       fitBtn.addEventListener('click', () => {
         const targetH = pendingResizeHeight;
@@ -750,7 +722,6 @@ export function createStickersMode(ctx) {
         syncCanvasDimensions();
         renderCanvas();
         renderOverlay();
-        renderTray();
         onStateChange?.();
       });
 
@@ -762,6 +733,181 @@ export function createStickersMode(ctx) {
         if (keepBtn.isConnected) keepBtn.focus();
       });
     }
+  }
+
+  // =========================================================================
+  // Shared Picker Sheets (Choose a Frame + Move Sticker)
+  // =========================================================================
+
+  function openFrameSheet(openerEl) {
+    if (typeof openPickerSheet !== 'function') return;
+
+    openPickerSheet({
+      title: 'Choose a Frame',
+      renderBody(bodyEl, close) {
+        const grid = document.createElement('div');
+        grid.setAttribute('role', 'group');
+        grid.setAttribute('aria-label', 'Sticker frames');
+        grid.style.display = 'grid';
+        grid.style.gridTemplateColumns = 'repeat(3, minmax(0, 1fr))';
+        grid.style.gap = '8px';
+
+        for (const frame of FRAMES) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn btn--tool frame-chip';
+          btn.dataset.action = `frame-${frame.id}`;
+          btn.setAttribute('aria-pressed', String(frameId === frame.id));
+          btn.setAttribute('aria-label', frame.name);
+          btn.style.width = '100%';
+          btn.style.minWidth = '0';
+          btn.style.height = 'auto';
+          btn.style.minHeight = '76px';
+          btn.innerHTML =
+            '<span class="btn__face" style="flex-direction:column;gap:4px;padding:8px 6px;">' +
+              `<span style="width:46px;height:46px;display:flex;align-items:center;justify-content:center;" aria-hidden="true">${frame.previewSvg}</span>` +
+              `<span style="font:600 0.75rem/1.15 var(--font-body);color:var(--ink);text-align:center;">${frame.name}</span>` +
+            '</span>';
+          btn.addEventListener('click', () => {
+            selectFrame(frame.id);
+            close();
+          });
+          grid.appendChild(btn);
+        }
+
+        const footerWrap = document.createElement('div');
+        footerWrap.style.paddingTop = '10px';
+        footerWrap.style.borderTop = '1px solid var(--line)';
+
+        const zoomBtn = document.createElement('button');
+        zoomBtn.type = 'button';
+        zoomBtn.className = 'btn btn--tool btn--full';
+        zoomBtn.dataset.action = 'open-zoom';
+        zoomBtn.setAttribute('aria-label', 'Zoom sticker view');
+        zoomBtn.innerHTML = `<span class="btn__face">${icon('zoom', 24)}<span class="btn__label">Zoom</span></span>`;
+        zoomBtn.addEventListener('click', () => {
+          playPop();
+          close();
+          openZoomViewer(openerEl || trayRefs.frameBtn);
+        });
+
+        footerWrap.appendChild(zoomBtn);
+        bodyEl.append(grid, footerWrap);
+      },
+    });
+  }
+
+  function openMoveSheet(openerEl) {
+    if (typeof openPickerSheet !== 'function' || !getSelectedItem()) return;
+
+    openPickerSheet({
+      title: 'Move Sticker',
+      renderBody(bodyEl, close) {
+        const pad = document.createElement('div');
+        pad.className = 'nudge-pad';
+        pad.setAttribute('role', 'group');
+        pad.setAttribute('aria-label', 'Move sticker arrows');
+
+        const nudges = [
+          {
+            id: 'up',
+            cls: 'nudge-pad__up',
+            label: 'Move up',
+            ico: icon('arrow-up', 26),
+            dx: 0,
+            dy: -NUDGE_STEP_PX,
+          },
+          {
+            id: 'left',
+            cls: 'nudge-pad__left',
+            label: 'Move left',
+            ico: icon('arrow-left', 26),
+            dx: -NUDGE_STEP_PX,
+            dy: 0,
+          },
+          {
+            id: 'right',
+            cls: 'nudge-pad__right',
+            label: 'Move right',
+            ico: icon('arrow-right', 26),
+            dx: NUDGE_STEP_PX,
+            dy: 0,
+          },
+          {
+            id: 'down',
+            cls: 'nudge-pad__down',
+            label: 'Move down',
+            ico: icon('arrow-down', 26),
+            dx: 0,
+            dy: NUDGE_STEP_PX,
+          },
+        ];
+
+        for (const dir of nudges) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `btn btn--icon btn--tool ${dir.cls}`;
+          btn.dataset.action = `nudge-${dir.id}`;
+          btn.setAttribute('aria-label', dir.label);
+          btn.innerHTML = `<span class="btn__face">${dir.ico}</span>`;
+          btn.addEventListener('click', () => {
+            transformSelected((it) => {
+              it.x += dir.dx;
+              it.y += dir.dy;
+            });
+          });
+          pad.appendChild(btn);
+        }
+
+        const centerBtn = document.createElement('button');
+        centerBtn.type = 'button';
+        centerBtn.className = 'btn btn--tool nudge-pad__center';
+        centerBtn.dataset.action = 'nudge-center';
+        centerBtn.setAttribute('aria-label', 'Center sticker');
+        centerBtn.innerHTML =
+          `<span class="btn__face" style="flex-direction:column;gap:2px;padding:4px;">` +
+            `${icon('sparkle', 20)}` +
+            `<span style="font:600 0.7rem/1 var(--font-display);">Center</span>` +
+          '</span>';
+        centerBtn.addEventListener('click', () => {
+          transformSelected((it) => {
+            it.x = T02_WIDTH_PX / 2;
+            it.y = canvasHeight / 2;
+          });
+        });
+        pad.appendChild(centerBtn);
+
+        const actionsRow = document.createElement('div');
+        actionsRow.style.display = 'grid';
+        actionsRow.style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
+        actionsRow.style.gap = '8px';
+        actionsRow.style.paddingTop = '10px';
+        actionsRow.style.borderTop = '1px solid var(--line)';
+
+        const frontBtn = document.createElement('button');
+        frontBtn.type = 'button';
+        frontBtn.className = 'btn btn--tool';
+        frontBtn.dataset.action = 'layer-front';
+        frontBtn.setAttribute('aria-label', 'Bring sticker to front');
+        frontBtn.innerHTML = `<span class="btn__face">${icon('stickers', 22)}<span class="btn__label">To Front</span></span>`;
+        frontBtn.addEventListener('click', bringSelectedToFront);
+
+        const zoomBtn = document.createElement('button');
+        zoomBtn.type = 'button';
+        zoomBtn.className = 'btn btn--tool';
+        zoomBtn.dataset.action = 'open-zoom';
+        zoomBtn.setAttribute('aria-label', 'Zoom sticker view');
+        zoomBtn.innerHTML = `<span class="btn__face">${icon('zoom', 22)}<span class="btn__label">Zoom</span></span>`;
+        zoomBtn.addEventListener('click', () => {
+          playPop();
+          close();
+          openZoomViewer(openerEl || trayRefs.moveBtn);
+        });
+
+        actionsRow.append(frontBtn, zoomBtn);
+        bodyEl.append(pad, actionsRow);
+      },
+    });
   }
 
   // =========================================================================
@@ -843,7 +989,7 @@ export function createStickersMode(ctx) {
 
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
-    toggleBtn.className = 'btn btn--pill';
+    toggleBtn.className = 'btn btn--tool btn--pill';
     toggleBtn.dataset.action = 'zoom-toggle-scale';
     toggleBtn.setAttribute('aria-pressed', String(zoomActual));
     toggleBtn.innerHTML = `<span class="btn__face">${icon('zoom', 20)}<span class="btn__label">100%</span></span>`;
@@ -857,7 +1003,7 @@ export function createStickersMode(ctx) {
 
     const doneBtn = document.createElement('button');
     doneBtn.type = 'button';
-    doneBtn.className = 'btn btn--primary';
+    doneBtn.className = 'btn btn--fill';
     doneBtn.dataset.action = 'zoom-done';
     doneBtn.innerHTML = `<span class="btn__face">${icon('check', 22)}<span class="btn__label">Done</span></span>`;
     doneBtn.addEventListener('click', () => {
@@ -912,328 +1058,256 @@ export function createStickersMode(ctx) {
   }
 
   // =========================================================================
-  // Tray Rendering (Row 1: Add/Frame/Zoom, Row 2: 64px Selection Rail, Row 3: Recents or Frames)
+  // Progressive-Disclosure 2-Row Tray (Idle vs Selected — EXACT same 128px!)
   // =========================================================================
 
-  function renderMoveTray() {
-    trayEl.innerHTML = '';
-
-    // Row 1: Move header + Front + Done
-    const row1 = document.createElement('div');
-    row1.className = 'tray__row';
-    row1.style.gridTemplateColumns = 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)';
-
-    const centerBtn = document.createElement('button');
-    centerBtn.type = 'button';
-    centerBtn.className = 'btn';
-    centerBtn.dataset.action = 'nudge-center';
-    centerBtn.innerHTML = `<span class="btn__face">${icon('sparkle', 20)}<span class="btn__label">Center</span></span>`;
-    centerBtn.addEventListener('click', () => {
-      transformSelected((it) => {
-        it.x = T02_WIDTH_PX / 2;
-        it.y = canvasHeight / 2;
-      });
-    });
-
-    const frontBtn = document.createElement('button');
-    frontBtn.type = 'button';
-    frontBtn.className = 'btn';
-    frontBtn.dataset.action = 'layer-front';
-    frontBtn.innerHTML = `<span class="btn__face">${icon('stickers', 20)}<span class="btn__label">Front</span></span>`;
-    frontBtn.addEventListener('click', bringSelectedToFront);
-
-    const doneBtn = document.createElement('button');
-    doneBtn.type = 'button';
-    doneBtn.className = 'btn btn--primary';
-    doneBtn.dataset.action = 'close-move';
-    doneBtn.innerHTML = `<span class="btn__face">${icon('check', 22)}<span class="btn__label">Done</span></span>`;
-    doneBtn.addEventListener('click', () => {
-      playPop();
-      showMovePad = false;
-      renderTray();
-    });
-
-    row1.append(centerBtn, frontBtn, doneBtn);
-
-    // Row 2: Directional Arrow Nudge Pad (Left, Up, Down, Right)
-    const row2 = document.createElement('div');
-    row2.className = 'tray__row';
-    row2.setAttribute('role', 'group');
-    row2.setAttribute('aria-label', 'Move sticker arrows');
-
-    const nudges = [
-      { id: 'left', label: 'Move left', deg: 180, dx: -NUDGE_STEP_PX, dy: 0 },
-      { id: 'up', label: 'Move up', deg: -90, dx: 0, dy: -NUDGE_STEP_PX },
-      { id: 'down', label: 'Move down', deg: 90, dx: 0, dy: NUDGE_STEP_PX },
-      { id: 'right', label: 'Move right', deg: 0, dx: NUDGE_STEP_PX, dy: 0 },
-    ];
-
-    for (const dir of nudges) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn btn--icon';
-      btn.dataset.action = `nudge-${dir.id}`;
-      btn.setAttribute('aria-label', dir.label);
-      btn.innerHTML = `<span class="btn__face">${rotatedArrowIcon(dir.deg)}</span>`;
-      btn.addEventListener('click', () => {
-        transformSelected((it) => {
-          it.x += dir.dx;
-          it.y += dir.dy;
-        });
-      });
-      row2.appendChild(btn);
+  function detachSharedPrintBtn() {
+    if (printBtn && trayEl && trayEl.contains(printBtn)) {
+      printBtn.remove();
     }
-
-    // Row 3: Quick fine-adjust (Smaller / Bigger / Rotate / Undo)
-    const row3 = document.createElement('div');
-    row3.className = 'tray__row';
-
-    const quickBtns = [
-      {
-        action: 'nudge-smaller',
-        label: 'Smaller',
-        ico: icon('minus', 22),
-        onClick: () =>
-          transformSelected((it) => {
-            it.size = Math.round(it.size * 0.85);
-          }),
-      },
-      {
-        action: 'nudge-bigger',
-        label: 'Bigger',
-        ico: icon('plus', 22),
-        onClick: () =>
-          transformSelected((it) => {
-            it.size = Math.round(it.size * 1.15);
-          }),
-      },
-      {
-        action: 'nudge-rotate',
-        label: 'Rotate',
-        ico: icon('rotate', 22),
-        onClick: () =>
-          transformSelected((it) => {
-            it.rotation = (it.rotation + 15) % 360;
-          }),
-      },
-      {
-        action: 'nudge-undo',
-        label: 'Undo',
-        ico: icon('undo', 22),
-        disabled: undoStack.length === 0,
-        onClick: performUndo,
-      },
-    ];
-
-    for (const q of quickBtns) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn btn--icon';
-      b.dataset.action = q.action;
-      b.disabled = Boolean(q.disabled);
-      b.setAttribute('aria-label', q.label);
-      b.innerHTML = `<span class="btn__face">${q.ico}</span>`;
-      b.addEventListener('click', q.onClick);
-      row3.appendChild(b);
-    }
-
-    trayEl.append(row1, row2, row3);
   }
 
-  function renderTray() {
-    if (!mounted || !trayEl) return;
+  function syncIdleTrayStates() {
+    if (!mounted || renderedTrayMode !== 'idle') return;
+    if (trayRefs.frameBtn) {
+      if (frameId !== 'none') {
+        trayRefs.frameBtn.setAttribute('aria-pressed', 'true');
+      } else {
+        trayRefs.frameBtn.removeAttribute('aria-pressed');
+      }
+    }
+  }
 
+  function syncSelectedTrayStates() {
+    if (!mounted || renderedTrayMode !== 'selected') return;
     const selected = getSelectedItem();
-    if (showMovePad && selected) {
-      renderMoveTray();
+    if (!selected) {
+      renderTray();
       return;
     }
-    showMovePad = false;
 
+    const biggerDisabled = selected.size >= MAX_STICKER_SIZE;
+    const smallerDisabled = selected.size <= MIN_STICKER_SIZE;
+
+    if (trayRefs.biggerBtn) {
+      const wasFocused = document.activeElement === trayRefs.biggerBtn;
+      trayRefs.biggerBtn.disabled = biggerDisabled;
+      if (wasFocused && biggerDisabled && trayRefs.smallerBtn && !smallerDisabled) {
+        trayRefs.smallerBtn.focus({ preventScroll: true });
+      }
+    }
+
+    if (trayRefs.smallerBtn) {
+      const wasFocused = document.activeElement === trayRefs.smallerBtn;
+      trayRefs.smallerBtn.disabled = smallerDisabled;
+      if (wasFocused && smallerDisabled && trayRefs.biggerBtn && !biggerDisabled) {
+        trayRefs.biggerBtn.focus({ preventScroll: true });
+      }
+    }
+
+    if (trayRefs.flipBtn) {
+      trayRefs.flipBtn.setAttribute('aria-pressed', String(Boolean(selected.flipX)));
+    }
+  }
+
+  function renderIdleTray() {
+    detachSharedPrintBtn();
     trayEl.innerHTML = '';
+    trayRefs = {};
+    renderedTrayMode = 'idle';
 
-    // --- Row 1: Add Sticker, Frame toggle, Magnifier/Zoom ---
+    // --- Row 1: Sunny yellow Add Sticker button + up to 3 recent stamp tiles ---
+    const recentsToShow = recentIds
+      .map((id) => getStickerById(id))
+      .filter(Boolean)
+      .slice(0, 3);
+
     const row1 = document.createElement('div');
-    row1.className = 'tray__row';
-    row1.style.gridTemplateColumns = 'minmax(0, 1.35fr) minmax(0, 1fr) var(--target)';
+    row1.className = 'tray__row tray__row--stickers-idle';
+    row1.setAttribute('role', 'group');
+    row1.setAttribute('aria-label', 'Add sticker and quick recents');
+    if (recentsToShow.length === 0) {
+      row1.style.justifyContent = 'center';
+    }
 
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
-    addBtn.className = 'btn btn--accent';
+    addBtn.className = 'btn btn--fill btn--add-sticker';
     addBtn.dataset.action = 'add-sticker';
-    addBtn.innerHTML = `<span class="btn__face">${icon('stickers', 24)}<span class="btn__label">Add Sticker</span></span>`;
+    addBtn.setAttribute('aria-label', 'Add Sticker');
+    addBtn.innerHTML = `<span class="btn__face">${icon('plus', 24)}<span class="btn__label">Add</span></span>`;
     addBtn.addEventListener('click', () => {
       playPop();
       openPicker();
     });
+    row1.appendChild(addBtn);
+
+    recentsToShow.forEach((sticker, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = idx === 2 ? 'btn recent-thumb recent-thumb--extra' : 'btn recent-thumb';
+      btn.dataset.action = 'quick-stamp';
+      btn.dataset.stickerId = sticker.id;
+      btn.setAttribute('aria-label', `Add ${sticker.name}`);
+      btn.innerHTML = `<span class="btn__face">${sticker.svg}</span>`;
+      btn.addEventListener('click', () => {
+        addStickerFromSelection(sticker);
+      });
+      row1.appendChild(btn);
+    });
+
+    // --- Row 2: Action row (Frame on left, shared PRINT hero on right) ---
+    const row2 = document.createElement('div');
+    row2.className = 'tray__row tray__row--action';
+
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'tray__left';
 
     const frameBtn = document.createElement('button');
     frameBtn.type = 'button';
-    frameBtn.className = 'btn';
+    frameBtn.className = 'btn btn--tool';
     frameBtn.dataset.action = 'toggle-frames';
-    frameBtn.setAttribute('aria-pressed', String(showFramePicker || frameId !== 'none'));
-    frameBtn.setAttribute('aria-expanded', String(showFramePicker));
+    frameBtn.setAttribute('aria-haspopup', 'dialog');
+    frameBtn.setAttribute('aria-label', 'Choose a frame');
+    if (frameId !== 'none') {
+      frameBtn.setAttribute('aria-pressed', 'true');
+    }
     frameBtn.innerHTML = `<span class="btn__face">${icon('frame', 24)}<span class="btn__label">Frame</span></span>`;
     frameBtn.addEventListener('click', () => {
       playPop();
-      showFramePicker = !showFramePicker;
-      renderTray();
+      openFrameSheet(frameBtn);
     });
 
-    const zoomBtn = document.createElement('button');
-    zoomBtn.type = 'button';
-    zoomBtn.className = 'btn btn--icon btn--square';
-    zoomBtn.dataset.action = 'open-zoom';
-    zoomBtn.setAttribute('aria-label', 'Zoom sticker view');
-    zoomBtn.innerHTML = `<span class="btn__face">${icon('zoom', 28)}</span>`;
-    zoomBtn.addEventListener('click', () => {
-      playPop();
-      openZoomViewer(zoomBtn);
+    leftGroup.appendChild(frameBtn);
+    row2.appendChild(leftGroup);
+    if (printBtn) {
+      row2.appendChild(printBtn);
+    }
+
+    trayRefs = { addBtn, frameBtn };
+    trayEl.append(row1, row2);
+  }
+
+  function renderSelectedTray(selected) {
+    detachSharedPrintBtn();
+    trayEl.innerHTML = '';
+    trayRefs = {};
+    renderedTrayMode = 'selected';
+
+    // --- Row 1: 5 equal icon buttons (Bigger, Smaller, Rotate, Flip, Delete) ---
+    const row1 = document.createElement('div');
+    row1.className = 'tray__row tray__row--five';
+    row1.setAttribute('role', 'group');
+    row1.setAttribute('aria-label', 'Selected sticker actions');
+
+    const biggerBtn = document.createElement('button');
+    biggerBtn.type = 'button';
+    biggerBtn.className = 'btn btn--icon btn--tool';
+    biggerBtn.dataset.action = 'bigger';
+    biggerBtn.disabled = selected.size >= MAX_STICKER_SIZE;
+    biggerBtn.setAttribute('aria-label', 'Make sticker 15% bigger');
+    biggerBtn.innerHTML = `<span class="btn__face">${icon('plus', 24)}</span>`;
+    biggerBtn.addEventListener('click', () => {
+      transformSelected((it) => {
+        it.size = Math.round(it.size * 1.15);
+      });
     });
 
-    row1.append(addBtn, frameBtn, zoomBtn);
+    const smallerBtn = document.createElement('button');
+    smallerBtn.type = 'button';
+    smallerBtn.className = 'btn btn--icon btn--tool';
+    smallerBtn.dataset.action = 'smaller';
+    smallerBtn.disabled = selected.size <= MIN_STICKER_SIZE;
+    smallerBtn.setAttribute('aria-label', 'Make sticker 15% smaller');
+    smallerBtn.innerHTML = `<span class="btn__face">${icon('minus', 24)}</span>`;
+    smallerBtn.addEventListener('click', () => {
+      transformSelected((it) => {
+        it.size = Math.round(it.size * 0.85);
+      });
+    });
 
-    // --- Row 2: Selection rail of 64px icon tiles ---
+    const rotateBtn = document.createElement('button');
+    rotateBtn.type = 'button';
+    rotateBtn.className = 'btn btn--icon btn--tool';
+    rotateBtn.dataset.action = 'rotate';
+    rotateBtn.setAttribute('aria-label', 'Rotate sticker 15 degrees clockwise');
+    rotateBtn.innerHTML = `<span class="btn__face">${icon('rotate', 24)}</span>`;
+    rotateBtn.addEventListener('click', () => {
+      transformSelected((it) => {
+        it.rotation = (it.rotation + 15) % 360;
+      });
+    });
+
+    const flipBtn = document.createElement('button');
+    flipBtn.type = 'button';
+    flipBtn.className = 'btn btn--icon btn--tool';
+    flipBtn.dataset.action = 'flip';
+    flipBtn.setAttribute('aria-label', 'Flip sticker horizontally');
+    flipBtn.setAttribute('aria-pressed', String(Boolean(selected.flipX)));
+    flipBtn.innerHTML = `<span class="btn__face">${icon('flip', 24)}</span>`;
+    flipBtn.addEventListener('click', () => {
+      transformSelected((it) => {
+        it.flipX = !it.flipX;
+      });
+    });
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'btn btn--icon btn--tool btn--danger-soft';
+    deleteBtn.dataset.action = 'delete';
+    deleteBtn.setAttribute('aria-label', 'Delete selected sticker');
+    deleteBtn.innerHTML = `<span class="btn__face">${icon('trash', 24)}</span>`;
+    deleteBtn.addEventListener('click', deleteSelected);
+
+    row1.append(biggerBtn, smallerBtn, rotateBtn, flipBtn, deleteBtn);
+
+    // --- Row 2: Action row (Move + Done on left, shared PRINT hero on right) ---
     const row2 = document.createElement('div');
-    row2.className = 'tray__row rail rail--actions';
-    row2.setAttribute('role', 'group');
-    row2.setAttribute('aria-label', 'Selected sticker actions');
+    row2.className = 'tray__row tray__row--action';
 
-    const hasSel = Boolean(selected);
+    const leftGroup = document.createElement('div');
+    leftGroup.className = 'tray__left';
 
-    const actionDefs = [
-      {
-        action: 'bigger',
-        label: 'Bigger',
-        ariaLabel: 'Make sticker 15% bigger',
-        iconName: 'plus',
-        disabled: !hasSel || selected.size >= MAX_STICKER_SIZE,
-        onClick: () =>
-          transformSelected((it) => {
-            it.size = Math.round(it.size * 1.15);
-          }),
-      },
-      {
-        action: 'smaller',
-        label: 'Smaller',
-        ariaLabel: 'Make sticker 15% smaller',
-        iconName: 'minus',
-        disabled: !hasSel || selected.size <= MIN_STICKER_SIZE,
-        onClick: () =>
-          transformSelected((it) => {
-            it.size = Math.round(it.size * 0.85);
-          }),
-      },
-      {
-        action: 'rotate',
-        label: 'Rotate',
-        ariaLabel: 'Rotate sticker 15 degrees clockwise',
-        iconName: 'rotate',
-        disabled: !hasSel,
-        onClick: () =>
-          transformSelected((it) => {
-            it.rotation = (it.rotation + 15) % 360;
-          }),
-      },
-      {
-        action: 'flip',
-        label: 'Flip',
-        ariaLabel: 'Flip sticker horizontally',
-        iconName: 'flip',
-        disabled: !hasSel,
-        pressed: hasSel && Boolean(selected.flipX),
-        onClick: () =>
-          transformSelected((it) => {
-            it.flipX = !it.flipX;
-          }),
-      },
-      {
-        action: 'move',
-        label: 'Move',
-        ariaLabel: 'Move or bring sticker to front',
-        iconName: 'hand',
-        disabled: !hasSel,
-        onClick: () => {
-          playPop();
-          showMovePad = true;
-          renderTray();
-        },
-      },
-      {
-        action: 'delete',
-        label: 'Delete',
-        ariaLabel: 'Delete selected sticker',
-        iconName: 'trash',
-        extraClass: 'btn--danger-soft',
-        disabled: !hasSel,
-        onClick: deleteSelected,
-      },
-      {
-        action: 'undo',
-        label: 'Undo',
-        ariaLabel: 'Undo last sticker action',
-        iconName: 'undo',
-        disabled: undoStack.length === 0,
-        onClick: performUndo,
-      },
-    ];
+    const moveBtn = document.createElement('button');
+    moveBtn.type = 'button';
+    moveBtn.className = 'btn';
+    moveBtn.dataset.action = 'move';
+    moveBtn.setAttribute('aria-haspopup', 'dialog');
+    moveBtn.setAttribute('aria-label', 'Move sticker');
+    moveBtn.innerHTML = `<span class="btn__face">${icon('hand', 22)}<span class="btn__label">Move</span></span>`;
+    moveBtn.addEventListener('click', () => {
+      playPop();
+      openMoveSheet(moveBtn);
+    });
 
-    for (const def of actionDefs) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `btn sticker-tool${def.extraClass ? ` ${def.extraClass}` : ''}`;
-      btn.dataset.action = def.action;
-      btn.disabled = def.disabled;
-      btn.setAttribute('aria-label', def.ariaLabel);
-      if (typeof def.pressed === 'boolean') {
-        btn.setAttribute('aria-pressed', String(def.pressed));
-      }
-      btn.innerHTML = `<span class="btn__face">${icon(def.iconName, 24)}<span>${def.label}</span></span>`;
-      btn.addEventListener('click', def.onClick);
-      row2.appendChild(btn);
+    const doneBtn = document.createElement('button');
+    doneBtn.type = 'button';
+    doneBtn.className = 'btn btn--icon';
+    doneBtn.dataset.action = 'done-select';
+    doneBtn.setAttribute('aria-label', 'Done editing sticker');
+    doneBtn.innerHTML = `<span class="btn__face">${icon('check', 24)}</span>`;
+    doneBtn.addEventListener('click', () => {
+      deselectSticker(true);
+    });
+
+    leftGroup.append(moveBtn, doneBtn);
+    row2.appendChild(leftGroup);
+    if (printBtn) {
+      row2.appendChild(printBtn);
     }
 
-    // --- Row 3: Recent Sticker Thumbnails Rail OR Frame Selector Rail ---
-    const row3 = document.createElement('div');
-    if (showFramePicker) {
-      row3.className = 'tray__row rail rail--frames';
-      row3.setAttribute('role', 'group');
-      row3.setAttribute('aria-label', 'Choose a frame');
+    trayRefs = { biggerBtn, smallerBtn, rotateBtn, flipBtn, deleteBtn, moveBtn, doneBtn };
+    trayEl.append(row1, row2);
+  }
 
-      for (const frame of FRAMES) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn frame-chip';
-        btn.dataset.action = `frame-${frame.id}`;
-        btn.setAttribute('aria-pressed', String(frameId === frame.id));
-        btn.setAttribute('aria-label', frame.name);
-        btn.innerHTML = `<span class="btn__face">${frame.previewSvg}</span>`;
-        btn.addEventListener('click', () => selectFrame(frame.id));
-        row3.appendChild(btn);
-      }
+  function renderTray() {
+    if (!mounted || !trayEl) return;
+    const selected = getSelectedItem();
+    if (selected) {
+      renderSelectedTray(selected);
     } else {
-      row3.className = 'tray__row rail';
-      row3.setAttribute('role', 'group');
-      row3.setAttribute('aria-label', 'Quick recent stickers');
-
-      for (const id of recentIds) {
-        const sticker = getStickerById(id);
-        if (!sticker) continue;
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'btn recent-thumb';
-        btn.dataset.action = 'quick-stamp';
-        btn.dataset.stickerId = sticker.id;
-        btn.setAttribute('aria-label', `Add ${sticker.name}`);
-        btn.innerHTML = `<span class="btn__face">${sticker.svg}</span>`;
-        btn.addEventListener('click', () => {
-          addStickerFromSelection(sticker);
-        });
-        row3.appendChild(btn);
-      }
+      renderIdleTray();
     }
-
-    trayEl.append(row1, row2, row3);
   }
 
   // =========================================================================
@@ -1247,19 +1321,9 @@ export function createStickersMode(ctx) {
         e.preventDefault();
         pendingResizeHeight = null;
         renderOverlay();
-      } else if (showMovePad) {
-        e.preventDefault();
-        showMovePad = false;
-        renderTray();
-      } else if (showFramePicker) {
-        e.preventDefault();
-        showFramePicker = false;
-        renderTray();
       } else if (selectedId) {
         e.preventDefault();
-        selectedId = null;
-        renderOverlay();
-        renderTray();
+        deselectSticker(true);
       }
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
       const tag = document.activeElement?.tagName;
@@ -1267,12 +1331,21 @@ export function createStickersMode(ctx) {
         e.preventDefault();
         deleteSelected();
       }
+    } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      const tag = document.activeElement?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        e.preventDefault();
+        performUndo();
+      }
     }
   }
 
   function mount() {
     if (mounted) return;
     mounted = true;
+
+    setTrayState?.('two');
+    setPrintHero?.(true);
 
     const maxRows = getMaxAllowedRows();
     if (isEmpty() && canvasHeight > maxRows) {
@@ -1312,34 +1385,18 @@ export function createStickersMode(ctx) {
     renderTray();
     renderOverlay();
     onStateChange?.();
-
-    // Start with library open cleanly on first empty visit (one-tap dismissible)
-    if (isEmpty() && !hasAutoOpenedOnEmpty) {
-      hasAutoOpenedOnEmpty = true;
-      autoOpenRafId = requestAnimationFrame(() => {
-        autoOpenRafId = 0;
-        if (mounted && isEmpty()) {
-          openPicker();
-        }
-      });
-    }
   }
 
   function unmount() {
     if (!mounted) return;
-    if (autoOpenRafId) {
-      cancelAnimationFrame(autoOpenRafId);
-      autoOpenRafId = 0;
-    }
-    clearUndoBanner();
+    closePickerSheet?.();
     if (zoomOpen) {
       closeZoomViewer(false);
     }
     activePointers.clear();
     gestureState = null;
-    showFramePicker = false;
-    showMovePad = false;
     pendingResizeHeight = null;
+    renderedTrayMode = null;
     mounted = false;
 
     canvasEl.removeEventListener('pointerdown', onCanvasPointerDown);
@@ -1353,8 +1410,10 @@ export function createStickersMode(ctx) {
       resizeObserver = null;
     }
 
+    detachSharedPrintBtn();
     if (overlayEl) overlayEl.innerHTML = '';
     if (trayEl) trayEl.innerHTML = '';
+    trayRefs = {};
     selectionBoxEl = null;
   }
 
@@ -1390,6 +1449,7 @@ export function createStickersMode(ctx) {
           renderOverlay();
         }
       } else if (mounted) {
+        closePickerSheet?.();
         pendingResizeHeight = targetH;
         renderOverlay();
       }

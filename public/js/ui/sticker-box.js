@@ -1,19 +1,19 @@
 /**
- * Sticker Box Saved Gallery Modal for Possum Print
+ * Sticker Box Saved Gallery Modal (v2) for Possum Print
  *
- * Implements Astra's Sticker Box `<dialog class="sheet sheet--box">`:
- * - Header "Sticker Box" + Close button
- * - Top action "Save Current Sticker" (captures stage canvas as 1-bit thermal PNG)
- * - 3-column grid of saved sticker thumbnails (pixelated crisp white tiles + confirm-before-delete)
- * - Tapping a saved tile calls `onSelectSticker(sticker)` to open Thermal Preview
+ * Implements Astra's v2 Sticker Box `<dialog class="sheet sheet--box">`:
+ * - Header "Sticker Box" + optional compact Mute toggle (<330px or hidden topbar mute) + quiet flat Close button
+ * - Flat green "Save Current Sticker" (`.btn.btn--primary.btn--fill.btn--full`)
+ * - 3-column grid of clean borderless white saved thumbnails (pixelated crisp art + explicit confirm-before-delete)
+ * - Tapping a saved tile calls `onSelectSticker(sticker)` to open normal Thermal Preview
  * - Empty state with 112px possum mascot + friendly Patrick Hand note
  */
 
 import { canvasToThermalCanvas } from '../imaging/dither.js';
 import { T02_WIDTH_PX, mmToPx, pxToMm } from '../imaging/raster.js';
-import { getSettings } from '../guardrails.js';
+import { getSettings, updateSettings } from '../guardrails.js';
 import { listSavedStickers, saveSticker, deleteSavedSticker } from '../storage.js';
-import { playPop, playStamp, playUndo, playError } from '../sound.js';
+import { setSoundEnabled, playPop, playStamp, playUndo, playError } from '../sound.js';
 import { icon } from './icons.js';
 
 /**
@@ -44,6 +44,26 @@ function resolveCurrentCanvasPayload(raw) {
 }
 
 /**
+ * Determine whether the Sticker Box header should include the compact Mute toggle
+ * (when viewport is very narrow <330px or the top-bar mute button is hidden).
+ */
+function shouldShowHeaderMute() {
+  if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 330) {
+    return true;
+  }
+  if (typeof document !== 'undefined') {
+    const topMute = document.querySelector('#topbar .btn--mute, .topbar .btn--mute');
+    if (topMute) {
+      if (topMute.hidden) return true;
+      if (typeof getComputedStyle === 'function' && getComputedStyle(topMute).display === 'none') {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * Create the Sticker Box modal controller.
  *
  * @param {Object} options
@@ -64,7 +84,7 @@ export function createStickerBox({
   }
 
   dialogEl.classList.add('sheet', 'sheet--box');
-  dialogEl.setAttribute('aria-labelledby', 'sticker-box-title');
+  dialogEl.setAttribute('aria-labelledby', 'box-title');
 
   let openerEl = null;
   let pendingDeleteSticker = null;
@@ -178,14 +198,49 @@ export function createStickerBox({
     head.className = 'sheet__head';
 
     const title = document.createElement('h2');
-    title.id = 'sticker-box-title';
+    title.id = 'box-title';
     title.className = 'sheet__title';
     title.tabIndex = -1;
     title.textContent = 'Sticker Box';
 
+    const headControls = document.createElement('div');
+    headControls.className = 'sheet__head-meta';
+
+    // Optional quiet Mute toggle on very narrow screens (<330px) or when top-bar mute is hidden
+    if (shouldShowHeaderMute()) {
+      const settings = getSettings();
+      const muted = !settings.soundEnabled;
+      const muteBtn = document.createElement('button');
+      muteBtn.type = 'button';
+      muteBtn.className = 'btn btn--icon btn--mute';
+      muteBtn.dataset.action = 'toggle-mute';
+      muteBtn.setAttribute('aria-pressed', String(muted));
+      muteBtn.setAttribute(
+        'aria-label',
+        muted ? 'Sound muted — tap to turn on' : 'Sound on — tap to mute'
+      );
+      muteBtn.innerHTML = `<span class="btn__face">${icon(muted ? 'sound-off' : 'sound-on', 24)}</span>`;
+      muteBtn.addEventListener('click', () => {
+        const nextSound = !getSettings().soundEnabled;
+        setSoundEnabled(nextSound);
+        updateSettings({ soundEnabled: nextSound });
+        if (nextSound) playPop();
+        const nextMuted = !nextSound;
+        muteBtn.setAttribute('aria-pressed', String(nextMuted));
+        muteBtn.setAttribute(
+          'aria-label',
+          nextMuted ? 'Sound muted — tap to turn on' : 'Sound on — tap to mute'
+        );
+        muteBtn.innerHTML = `<span class="btn__face">${icon(nextMuted ? 'sound-off' : 'sound-on', 24)}</span>`;
+        onToast?.(nextSound ? 'Sounds on' : 'Sounds muted');
+        announce(nextSound ? 'Sounds on' : 'Sounds muted');
+      });
+      headControls.appendChild(muteBtn);
+    }
+
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.className = 'btn btn--icon btn--square btn--flat';
+    closeBtn.className = 'btn btn--icon';
     closeBtn.dataset.action = 'close-box';
     closeBtn.setAttribute('aria-label', 'Close Sticker Box');
     closeBtn.innerHTML = `<span class="btn__face">${icon('close', 24)}</span>`;
@@ -194,16 +249,17 @@ export function createStickerBox({
       close(true);
     });
 
-    head.append(title, closeBtn);
+    headControls.appendChild(closeBtn);
+    head.append(title, headControls);
 
     // --- Scrollable Body ---
     const body = document.createElement('div');
     body.className = 'sheet__body';
 
-    // Top action: Save Current Sticker
+    // Top action: flat green Save Current Sticker
     const saveCurrentBtn = document.createElement('button');
     saveCurrentBtn.type = 'button';
-    saveCurrentBtn.className = 'btn btn--primary btn--full';
+    saveCurrentBtn.className = 'btn btn--primary btn--fill btn--full';
     saveCurrentBtn.dataset.action = 'save-current';
     saveCurrentBtn.innerHTML = `<span class="btn__face">${icon('save', 24)}<span>Save Current Sticker</span></span>`;
     saveCurrentBtn.addEventListener('click', handleSaveCurrent);
@@ -322,7 +378,7 @@ export function createStickerBox({
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
-        delBtn.className = 'btn btn--icon btn--danger-soft';
+        delBtn.className = 'btn btn--icon box-tile__delete';
         delBtn.dataset.action = 'request-delete';
         delBtn.dataset.stickerId = sticker.id;
         delBtn.setAttribute('aria-label', `Delete ${sticker.title}`);
@@ -354,7 +410,7 @@ export function createStickerBox({
       dialogEl.showModal();
     }
 
-    const heading = dialogEl.querySelector('#sticker-box-title');
+    const heading = dialogEl.querySelector('#box-title');
     heading?.focus();
   }
 

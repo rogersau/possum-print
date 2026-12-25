@@ -13,7 +13,7 @@ import { BRAND } from '../brand.js';
 import { printerController } from '../printer/t02.js';
 import { canvasToThermalCanvas } from '../imaging/dither.js';
 import { T02_WIDTH_PX, mmToPx, pxToMm } from '../imaging/raster.js';
-import { getSettings, canPrint, recordPrint, subscribeGuardrails } from '../guardrails.js';
+import { getSettings, getDailyState, canPrint, recordPrint, subscribeGuardrails } from '../guardrails.js';
 import { saveSticker } from '../storage.js';
 import { playPop, playPrintStart, playPrintDone, playError } from '../sound.js';
 import { icon, sleepingMascotMarkup } from './icons.js';
@@ -85,7 +85,7 @@ export function createPreviewModal({
   }
 
   dialogEl.classList.add('sheet', 'sheet--preview');
-  dialogEl.setAttribute('aria-labelledby', 'preview-sheet-title');
+  dialogEl.setAttribute('aria-labelledby', 'preview-title');
 
   let isOpen = false;
   let phase = 'review'; // 'review' | 'printing' | 'success' | 'error'
@@ -94,6 +94,7 @@ export function createPreviewModal({
   let isActualSize = false;
   let progressPercent = 0;
   let lastErrorMessage = '';
+  let lastTickKey = '';
   let frozenCanvas = null;
   let sessionMeta = {
     modeName: 'doodle',
@@ -345,7 +346,7 @@ export function createPreviewModal({
     if (showZoom) {
       const zoomBtn = document.createElement('button');
       zoomBtn.type = 'button';
-      zoomBtn.className = 'btn chip';
+      zoomBtn.className = 'btn btn--tool';
       zoomBtn.dataset.action = 'toggle-zoom';
       zoomBtn.setAttribute('aria-pressed', String(isActualSize));
       zoomBtn.setAttribute('aria-label', isActualSize ? 'Fit preview to screen' : 'Inspect at 1 to 1 actual pixels');
@@ -361,10 +362,10 @@ export function createPreviewModal({
     if (showSave) {
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'btn';
+      saveBtn.className = 'btn btn--tool';
       saveBtn.dataset.action = 'save-png';
       saveBtn.setAttribute('aria-label', 'Save PNG');
-      saveBtn.innerHTML = `<span class="btn__face">${icon('download', 22)}<span>Save PNG</span></span>`;
+      saveBtn.innerHTML = `<span class="btn__face">${icon('download', 20)}<span>Save PNG</span></span>`;
       saveBtn.addEventListener('click', handleSavePng);
       row.appendChild(saveBtn);
     }
@@ -377,8 +378,10 @@ export function createPreviewModal({
 
     const settings = getSettings();
     const status = printerController.getStatus();
+    const daily = getDailyState();
     const gate = canPrint();
     const lengthCm = (frozenCanvas.height / 80).toFixed(1);
+    lastTickKey = `${gate.reason}:${gate.waitSeconds}:${daily.dateKey}:${daily.remaining}`;
 
     const zeroTickets = !sessionMeta.isTestStrip && !gate.allowed && gate.reason === 'limit';
     const inCooldown = !sessionMeta.isTestStrip && !gate.allowed && gate.reason === 'cooldown';
@@ -400,7 +403,7 @@ export function createPreviewModal({
     head.className = 'sheet__head';
 
     const titleEl = document.createElement('h2');
-    titleEl.id = 'preview-sheet-title';
+    titleEl.id = 'preview-title';
     titleEl.className = 'sheet__title';
     titleEl.tabIndex = -1;
 
@@ -498,14 +501,14 @@ export function createPreviewModal({
 
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'btn';
+      saveBtn.className = 'btn btn--tool';
       saveBtn.dataset.action = 'save-png';
-      saveBtn.innerHTML = `<span class="btn__face">${icon('download', 22)}<span class="btn__label">Save PNG</span></span>`;
+      saveBtn.innerHTML = `<span class="btn__face">${icon('download', 20)}<span class="btn__label">Save PNG</span></span>`;
       saveBtn.addEventListener('click', handleSavePng);
 
       const doneBtn = document.createElement('button');
       doneBtn.type = 'button';
-      doneBtn.className = 'btn btn--primary btn--large';
+      doneBtn.className = 'btn btn--primary btn--hero btn--large';
       doneBtn.dataset.action = 'done-print';
       doneBtn.innerHTML = `<span class="btn__face">${icon('check', 28)}<span>Done</span></span>`;
       doneBtn.addEventListener('click', () => {
@@ -555,9 +558,9 @@ export function createPreviewModal({
 
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
-      retryBtn.className = 'btn btn--primary btn--large';
+      retryBtn.className = 'btn btn--primary btn--hero btn--large';
       retryBtn.dataset.action = 'retry-print';
-      retryBtn.innerHTML = `<span class="btn__face">${icon('refresh', 26)}<span>Try Again</span></span>`;
+      retryBtn.innerHTML = `<span class="btn__face">${icon('refresh', 28)}<span>Try Again</span></span>`;
       retryBtn.addEventListener('click', () => {
         if (!printerController.isConnected()) {
           handleConnectFromModal();
@@ -587,7 +590,7 @@ export function createPreviewModal({
 
       const unlockLink = document.createElement('button');
       unlockLink.type = 'button';
-      unlockLink.className = 'btn btn--flat';
+      unlockLink.className = 'btn';
       unlockLink.dataset.action = 'open-parent-gate';
       unlockLink.innerHTML = `<span class="btn__face">${icon('lock', 20)}<span>Grown-up unlock</span></span>`;
       unlockLink.addEventListener('click', () => {
@@ -611,9 +614,9 @@ export function createPreviewModal({
 
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
-      saveBtn.className = 'btn btn--primary btn--large';
+      saveBtn.className = 'btn btn--primary btn--hero btn--large';
       saveBtn.dataset.action = 'save-png';
-      saveBtn.innerHTML = `<span class="btn__face">${icon('download', 26)}<span>Save PNG</span></span>`;
+      saveBtn.innerHTML = `<span class="btn__face">${icon('download', 28)}<span>Save PNG</span></span>`;
       saveBtn.addEventListener('click', handleSavePng);
 
       footer.append(backBtn, saveBtn);
@@ -678,7 +681,7 @@ export function createPreviewModal({
 
       const recheckBtn = document.createElement('button');
       recheckBtn.type = 'button';
-      recheckBtn.className = 'btn';
+      recheckBtn.className = 'btn btn--tool';
       recheckBtn.dataset.action = 'recheck-printer';
       recheckBtn.innerHTML = `<span class="btn__face">${icon('refresh', 20)}<span>Recheck</span></span>`;
       recheckBtn.addEventListener('click', handleRecheckFromModal);
@@ -707,9 +710,9 @@ export function createPreviewModal({
     if (isDemo) {
       const savePrimaryBtn = document.createElement('button');
       savePrimaryBtn.type = 'button';
-      savePrimaryBtn.className = 'btn btn--primary btn--large';
+      savePrimaryBtn.className = 'btn btn--primary btn--hero btn--large';
       savePrimaryBtn.dataset.action = 'save-png';
-      savePrimaryBtn.innerHTML = `<span class="btn__face">${icon('download', 26)}<span>Save PNG</span></span>`;
+      savePrimaryBtn.innerHTML = `<span class="btn__face">${icon('download', 28)}<span>Save PNG</span></span>`;
       savePrimaryBtn.addEventListener('click', handleSavePng);
       footer.appendChild(savePrimaryBtn);
     } else if (inCooldown) {
@@ -723,11 +726,11 @@ export function createPreviewModal({
     } else if (isDisconnected) {
       const connectBtn = document.createElement('button');
       connectBtn.type = 'button';
-      connectBtn.className = 'btn btn--primary btn--large';
+      connectBtn.className = 'btn btn--primary btn--fill btn--large';
       connectBtn.dataset.action = 'connect-printer';
       connectBtn.disabled = isConnecting || status.connecting;
       connectBtn.innerHTML =
-        `<span class="btn__face">${icon('printer', 28)}<span>${isConnecting || status.connecting ? 'Connecting…' : 'Connect Printer'}</span></span>`;
+        `<span class="btn__face">${icon('printer', 26)}<span>${isConnecting || status.connecting ? 'Connecting…' : 'Connect Printer'}</span></span>`;
       connectBtn.addEventListener('click', handleConnectFromModal);
       footer.appendChild(connectBtn);
     } else if (hasWarning) {
@@ -742,9 +745,9 @@ export function createPreviewModal({
     } else {
       const printBtn = document.createElement('button');
       printBtn.type = 'button';
-      printBtn.className = 'btn btn--primary btn--large btn--pill';
+      printBtn.className = 'btn btn--primary btn--hero btn--large';
       printBtn.dataset.action = 'confirm-print';
-      printBtn.innerHTML = `<span class="btn__face">${icon('printer', 32)}<span>Print!</span></span>`;
+      printBtn.innerHTML = `<span class="btn__face">${icon('printer', 28)}<span>Print!</span></span>`;
       printBtn.addEventListener('click', handleConfirmPrint);
       footer.appendChild(printBtn);
     }
@@ -805,7 +808,7 @@ export function createPreviewModal({
       dialogEl.showModal();
     }
 
-    const heading = dialogEl.querySelector('#preview-sheet-title');
+    const heading = dialogEl.querySelector('#preview-title');
     heading?.focus();
 
     unsubPrinter = printerController.subscribe(() => {
@@ -815,7 +818,11 @@ export function createPreviewModal({
       if (isOpen && phase === 'review') render();
     });
     tickTimerId = setInterval(() => {
-      if (isOpen && phase === 'review') {
+      if (!isOpen || phase !== 'review') return;
+      const daily = getDailyState();
+      const gate = canPrint();
+      const nextKey = `${gate.reason}:${gate.waitSeconds}:${daily.dateKey}:${daily.remaining}`;
+      if (nextKey !== lastTickKey) {
         render();
       }
     }, 1000);
