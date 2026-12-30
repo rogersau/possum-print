@@ -58,13 +58,18 @@ export function getPrinterDefinition(id) {
   return _allDefinitions.find(d => d.id === id) || null;
 }
 
+const LEGACY_CUSTOM_PRINTERS_KEY = 'phomymo_custom_printers';
+
 /**
  * Get all custom (user-created/overridden) printer definitions from localStorage
  * @returns {Array}
  */
 export function getCustomPrinterDefinitions() {
   try {
-    const data = localStorage.getItem(STORAGE_KEYS.CUSTOM_PRINTERS);
+    if (typeof localStorage === 'undefined') return [];
+    const data =
+      localStorage.getItem(STORAGE_KEYS.CUSTOM_PRINTERS) ??
+      localStorage.getItem(LEGACY_CUSTOM_PRINTERS_KEY);
     return data ? JSON.parse(data) : [];
   } catch (e) {
     console.error('Failed to load custom printers:', e);
@@ -490,10 +495,14 @@ export function getPrinterAlignment(deviceName, modelOverride = 'auto') {
 }
 
 export function getPrinterWidthBytes(deviceName, modelOverride = 'auto') {
-  const overrideConfig = getOverrideConfig(modelOverride);
-  if (overrideConfig && overrideConfig.width !== null) return overrideConfig.width;
-  const config = detectPrinterConfig(deviceName);
-  return config.width ?? DEFAULT_CONFIG.width;
+  const config = _resolveConfig(deviceName, modelOverride);
+  if (config.width !== null && config.width !== undefined) {
+    return config.width;
+  }
+  if (config.protocol === 'd-series') {
+    return 12; // 12mm (96px) default width for D-series printers
+  }
+  return DEFAULT_CONFIG.width;
 }
 
 export function getPrinterDpi(deviceName, modelOverride = 'auto') {
@@ -655,7 +664,7 @@ export async function print(transport, rasterData, options = {}) {
     // D-series (D30, D110, etc.)
     await printDSeries(transport, data, widthBytes, heightLines, onProgress, density, continuous, feed);
   } else if (isM02 && isBLE) {
-    await printM02(transport, data, widthBytes, heightLines, density, onProgress);
+    await printM02(transport, data, widthBytes, heightLines, density, options.feed, onProgress);
   } else if (isM04 && isBLE) {
     await printM04(transport, data, widthBytes, heightLines, density, feed, onProgress);
   } else if (isM110 && isBLE) {
@@ -808,9 +817,9 @@ async function printP12(transport, data, widthBytes, heightLines, density, onPro
 
 /**
  * Print via BLE for M02-series printers
- * M02 uses a special prefix and minimal/no feed (continuous paper)
+ * M02 uses a special prefix and honors feed dots when provided (defaults to 8 dots if omitted)
  */
-async function printM02(transport, data, widthBytes, heightLines, density, onProgress) {
+async function printM02(transport, data, widthBytes, heightLines, density, feed = 8, onProgress = null) {
   console.log('Using M02-series protocol...');
 
   // M02 requires a special prefix before commands
@@ -848,11 +857,21 @@ async function printM02(transport, data, widthBytes, heightLines, density, onPro
     }
   }
 
-  // M02 uses continuous paper - minimal feed just to clear print head
-  // Too much feed wastes paper on continuous rolls
+  // Feed after print (defaults to 8 dots if omitted/undefined; honors explicit feed including 0)
   await transport.delay(300);
-  console.log('Sending minimal feed (8 dots for continuous paper)...');
-  await transport.send(CMD.FEED(8));
+  const effectiveFeed = feed === undefined ? 8 : feed;
+  if (effectiveFeed > 0) {
+    const feedLines = Math.min(10, Math.floor(effectiveFeed / 24));
+    const remainderDots = Math.max(0, effectiveFeed - feedLines * 24);
+    console.log(`Sending M02 feed (${effectiveFeed} dots => ${feedLines} lines + ${remainderDots} dots)...`);
+    if (feedLines > 0) {
+      await transport.send(CMD.FEED_LINES(feedLines));
+      await transport.delay(150);
+    }
+    if (remainderDots > 0) {
+      await transport.send(CMD.FEED(remainderDots));
+    }
+  }
   await transport.delay(500);
 
   console.log('Print complete!');

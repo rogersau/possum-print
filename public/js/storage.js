@@ -9,6 +9,17 @@ import { storageKey } from './brand.js';
 
 const GALLERY_KEY = storageKey('gallery');
 const MAX_SAVED_STICKERS = 16;
+const VALID_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+/**
+ * Validate that a sticker data URL is a base64-encoded raster image.
+ * Rejects non-image URIs and active content such as image/svg+xml.
+ * @param {unknown} url
+ * @returns {boolean}
+ */
+export function isValidImageDataUrl(url) {
+  return typeof url === 'string' && VALID_IMAGE_DATA_URL_RE.test(url.trim());
+}
 
 // In-memory fallback if localStorage is unavailable
 let memoryGallery = null;
@@ -63,7 +74,7 @@ function isQuotaError(err) {
 function normalizeEntry(entry) {
   return {
     id: typeof entry?.id === 'string' && entry.id.trim() ? entry.id.trim() : generateId(),
-    dataUrl: typeof entry?.dataUrl === 'string' ? entry.dataUrl : '',
+    dataUrl: typeof entry?.dataUrl === 'string' ? entry.dataUrl.trim() : '',
     mode: typeof entry?.mode === 'string' && entry.mode.trim() ? entry.mode.trim() : 'doodle',
     title: typeof entry?.title === 'string' && entry.title.trim() ? entry.title.trim() : 'My Sticker',
     createdAt: Number.isFinite(Number(entry?.createdAt)) ? Number(entry.createdAt) : Date.now(),
@@ -106,7 +117,7 @@ export function listSavedStickers() {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .filter((item) => item && typeof item.dataUrl === 'string' && item.dataUrl.length > 0)
+      .filter((item) => item && isValidImageDataUrl(item.dataUrl))
       .map(normalizeEntry)
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, MAX_SAVED_STICKERS);
@@ -120,7 +131,7 @@ export function listSavedStickers() {
  * @param {{ id?: string, dataUrl: string, mode?: string, title?: string, createdAt?: number, widthPx?: number, heightPx?: number }} entry
  */
 export function saveSticker(entry) {
-  if (!entry || typeof entry.dataUrl !== 'string' || !entry.dataUrl) {
+  if (!entry || !isValidImageDataUrl(entry.dataUrl)) {
     return null;
   }
 

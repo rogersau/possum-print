@@ -29,6 +29,13 @@ import {
   createTestStripCanvas,
 } from '../imaging/raster.js';
 
+function sanitizeBattery(val) {
+  if (val === null || val === undefined) return null;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
 export class PrinterController {
   constructor() {
     const useNative = isNativeApp();
@@ -37,6 +44,9 @@ export class PrinterController {
     this._listeners = new Set();
     this._initPromise = null;
     this._initialized = false;
+    this._connectionSession = 0;
+    this._telemetryInFlight = null;
+    this._cancelTelemetry = false;
 
     this._status = {
       available: this.isBluetoothAvailable(),
@@ -58,11 +68,12 @@ export class PrinterController {
 
   _bindTransportEvents() {
     this.transport.onDisconnect = () => {
+      this._connectionSession++;
+      this._cancelTelemetry = true;
       this.transport.resetPrinterInfo();
-      this._updateStatus({
+      const patch = {
         connected: false,
         connecting: false,
-        printing: false,
         progress: 0,
         deviceName: null,
         detectedModel: null,
@@ -70,12 +81,21 @@ export class PrinterController {
         paper: null,
         cover: null,
         firmware: null,
-      });
+      };
+      // Keep `printing: true` if printCanvas() is still running so its finally block clears it
+      if (!this._status.printing) {
+        patch.printing = false;
+      }
+      this._updateStatus(patch);
     };
 
     this.transport.onPrinterInfo = (_field, _value, info) => {
+      const battery =
+        info.battery !== null && info.battery !== undefined
+          ? sanitizeBattery(info.battery)
+          : this._status.battery;
       this._updateStatus({
-        battery: info.battery ?? this._status.battery,
+        battery,
         paper: info.paper ?? this._status.paper,
         cover: info.cover ?? this._status.cover,
         firmware: info.firmware ?? this._status.firmware,
@@ -175,6 +195,7 @@ export class PrinterController {
       const detectedDef = getDetectedDefinition(deviceName);
       const detectedModel = detectedDef ? detectedDef.id : getPrinterDescription(deviceName, 'auto');
 
+      this._connectionSession++;
       this._updateStatus({
         available: true,
         connected: true,
@@ -203,15 +224,53 @@ export class PrinterController {
   }
 
   async _queryPrinterTelemetry() {
-    try {
-      await this.transport.queryAll();
-      if (this.isConnected() && this.transport.notifyChar && this.transportType !== 'native-ble') {
-        await this.transport.delay(100);
-        await this.transport.query('cover');
-      }
-    } catch (err) {
-      console.warn('Printer telemetry query skipped:', err?.message || err);
+    if (!this.isConnected() || this._status.printing) {
+      return false;
     }
+    if (this._telemetryInFlight) {
+      return this._telemetryInFlight;
+    }
+
+    this._cancelTelemetry = false;
+    const session = this._connectionSession;
+    const shouldCancel = () =>
+      this._cancelTelemetry ||
+      this._status.printing ||
+      session !== this._connectionSession ||
+      !this.isConnected();
+
+    const task = (async () => {
+      try {
+        if (shouldCancel()) {
+          return false;
+        }
+        await this.transport.queryAll({ shouldCancel });
+        return !shouldCancel();
+      } catch (err) {
+        console.warn('Printer telemetry query skipped:', err?.message || err);
+        return false;
+      } finally {
+        if (this._telemetryInFlight === task) {
+          this._telemetryInFlight = null;
+        }
+      }
+    })();
+
+    this._telemetryInFlight = task;
+    return task;
+  }
+
+  /**
+   * Manually refresh battery, paper, cover, firmware, and serial telemetry.
+   * Skips safely if disconnected or if a print job is active.
+   * @returns {Promise<boolean>}
+   */
+  async refreshStatus() {
+    if (!this.isConnected() || this._status.printing) {
+      return false;
+    }
+    await this._queryPrinterTelemetry();
+    return true;
   }
 
   /**
@@ -255,6 +314,7 @@ export class PrinterController {
       const detectedDef = getDetectedDefinition(deviceName);
       const detectedModel = detectedDef ? detectedDef.id : getPrinterDescription(deviceName, 'auto');
 
+      this._connectionSession++;
       this._updateStatus({
         available: true,
         connected: true,
@@ -292,14 +352,15 @@ export class PrinterController {
    * Disconnect from the currently paired printer.
    */
   async disconnect() {
+    this._connectionSession++;
+    this._cancelTelemetry = true;
     try {
       await this.transport.disconnect();
     } finally {
       this.transport.resetPrinterInfo();
-      this._updateStatus({
+      const patch = {
         connected: false,
         connecting: false,
-        printing: false,
         progress: 0,
         deviceName: null,
         detectedModel: null,
@@ -308,7 +369,11 @@ export class PrinterController {
         cover: null,
         firmware: null,
         error: null,
-      });
+      };
+      if (!this._status.printing) {
+        patch.printing = false;
+      }
+      this._updateStatus(patch);
     }
   }
 
@@ -368,6 +433,20 @@ export class PrinterController {
   }
 
   /**
+   * Return the target print width in pixels for the connected/selected printer model.
+   * Synchronous helper suitable for UI preview sizing and rasterization.
+   * @param {string} [printerModel='t02']
+   * @returns {number}
+   */
+  getTargetWidthPx(printerModel = 't02') {
+    const deviceName = this.isConnected() ? this.transport.getDeviceName() : '';
+    const widthBytes = this._resolveWidthBytes(deviceName, printerModel);
+    const widthPx =
+      Number.isFinite(widthBytes) && widthBytes > 0 ? widthBytes * 8 : T02_WIDTH_PX;
+    return Math.max(64, Math.min(832, widthPx));
+  }
+
+  /**
    * Dither, rasterize, and print any HTMLCanvasElement to the connected printer.
    *
    * @param {HTMLCanvasElement} sourceCanvas
@@ -376,7 +455,7 @@ export class PrinterController {
    * @param {number} [options.brightness=0]
    * @param {number} [options.contrast=0]
    * @param {number} [options.density=6]
-   * @param {number} [options.feed=40]
+   * @param {number} [options.feed=120]
    * @param {number} [options.maxHeightPx=800]
    * @param {string} [options.printerModel='t02']
    * @param {(percent: number) => void} [options.onProgress]
@@ -406,10 +485,11 @@ export class PrinterController {
       throw err;
     }
 
+    const session = this._connectionSession;
     const deviceName = this.transport.getDeviceName();
     const widthBytes = this._resolveWidthBytes(deviceName, printerModel);
     const alignment = getPrinterAlignment(deviceName, printerModel);
-    const targetWidth = Math.min(T02_WIDTH_PX, widthBytes * 8);
+    const targetWidth = this.getTargetWidthPx(printerModel);
 
     this._updateStatus({ printing: true, progress: 0, error: null });
 
@@ -426,13 +506,34 @@ export class PrinterController {
     };
 
     try {
-      const thermalCanvas = canvasToThermalCanvas(sourceCanvas, {
-        mode: ditherMode,
-        targetWidth,
-        maxHeightPx,
-        brightness,
-        contrast,
-      });
+      // Abort any background telemetry query and wait for in-flight GATT write to finish
+      this._cancelTelemetry = true;
+      if (this._telemetryInFlight) {
+        await this._telemetryInFlight.catch(() => {});
+      }
+
+      if (session !== this._connectionSession || !this.isConnected()) {
+        throw new Error('Printer disconnected during printing');
+      }
+
+      const isDirectRaster =
+        typeof sourceCanvas?.getContext === 'function' &&
+        sourceCanvas.width === targetWidth &&
+        sourceCanvas.height > 0 &&
+        sourceCanvas.height <= maxHeightPx &&
+        ditherMode === 'threshold' &&
+        brightness === 0 &&
+        contrast === 0;
+
+      const thermalCanvas = isDirectRaster
+        ? sourceCanvas
+        : canvasToThermalCanvas(sourceCanvas, {
+            mode: ditherMode,
+            targetWidth,
+            maxHeightPx,
+            brightness,
+            contrast,
+          });
 
       const raster = thermalCanvasToRaster(thermalCanvas, widthBytes, alignment);
 
@@ -444,6 +545,10 @@ export class PrinterController {
         feed,
         onProgress: handleProgress,
       });
+
+      if (session !== this._connectionSession || !this.isConnected()) {
+        throw new Error('Printer disconnected during printing');
+      }
 
       handleProgress(100);
       return {

@@ -366,7 +366,7 @@ export function createParentControls({
 
     const batteryLabel =
       status.battery !== null && status.battery !== undefined && Number.isFinite(Number(status.battery))
-        ? `${Math.round(Number(status.battery))}%`
+        ? `${Math.max(0, Math.min(100, Math.round(Number(status.battery))))}%`
         : 'Unavailable';
 
     const firmwareLabel = status.firmware ? String(status.firmware) : 'Unavailable';
@@ -873,19 +873,25 @@ export function createParentControls({
     reconnectBtn.type = 'button';
     reconnectBtn.className = 'btn btn--tool btn--full';
     reconnectBtn.dataset.action = 'ble-reconnect';
-    reconnectBtn.disabled = !status.available || status.connecting;
+    reconnectBtn.disabled = !status.available || status.connecting || Boolean(status.printing);
     reconnectBtn.innerHTML =
       `<span class="btn__face">${icon('refresh', 22)}<span>${status.connected ? 'Refresh Status' : 'Reconnect'}</span></span>`;
     reconnectBtn.addEventListener('click', async () => {
       playPop();
+      if (printerController.getStatus().printing) {
+        onToast?.('Wait for printing to finish before refreshing status.');
+        return;
+      }
       try {
         if (printerController.isConnected()) {
-          await printerController.transport.queryAll();
-          if (printerController.isConnected() && printerController.transport.notifyChar) {
-            await printerController.transport.delay(100);
-            await printerController.transport.query('cover');
+          const ok = await printerController.refreshStatus();
+          if (ok) {
+            onToast?.('Refreshed printer diagnostics.');
+          } else if (printerController.getStatus().printing) {
+            onToast?.('Wait for printing to finish before refreshing status.');
+          } else {
+            onToast?.('Could not refresh printer status right now.');
           }
-          onToast?.('Refreshed printer diagnostics.');
         } else {
           await printerController.connect({ showAllDevices: false });
           onToast?.('Printer connected!');
@@ -905,7 +911,7 @@ export function createParentControls({
     showAllBtBtn.type = 'button';
     showAllBtBtn.className = 'btn btn--tool btn--full';
     showAllBtBtn.dataset.action = 'ble-show-all';
-    showAllBtBtn.disabled = !status.available || status.connecting;
+    showAllBtBtn.disabled = !status.available || status.connecting || Boolean(status.printing);
     showAllBtBtn.innerHTML =
       `<span class="btn__face">${icon('printer', 22)}<span>Show All Bluetooth Devices</span></span>`;
     showAllBtBtn.addEventListener('click', async () => {
@@ -1092,8 +1098,17 @@ export function createParentControls({
         if (diag) {
           updateDiagnosticsDOM(diag);
         }
+        const liveStatus = printerController.getStatus();
+        const reconnectEl = drawerDialogEl.querySelector('[data-action="ble-reconnect"]');
+        if (reconnectEl) {
+          reconnectEl.disabled = !liveStatus.available || liveStatus.connecting || Boolean(liveStatus.printing);
+        }
+        const showAllEl = drawerDialogEl.querySelector('[data-action="ble-show-all"]');
+        if (showAllEl) {
+          showAllEl.disabled = !liveStatus.available || liveStatus.connecting || Boolean(liveStatus.printing);
+        }
         const hasForgetBtn = Boolean(drawerDialogEl.querySelector('[data-action="ble-forget-saved"]'));
-        const hasSavedDevice = Boolean(printerController.getStatus().savedDevice);
+        const hasSavedDevice = Boolean(liveStatus.savedDevice);
         if (
           hasForgetBtn !== hasSavedDevice &&
           document.activeElement?.tagName !== 'INPUT' &&

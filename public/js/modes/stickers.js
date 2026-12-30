@@ -1421,6 +1421,19 @@ export function createStickersMode(ctx) {
     return items.length === 0 && frameId === 'none';
   }
 
+  function handleBack() {
+    if (pendingResizeHeight) {
+      pendingResizeHeight = null;
+      renderOverlay();
+      return true;
+    }
+    if (selectedId) {
+      deselectSticker(true);
+      return true;
+    }
+    return false;
+  }
+
   function getExport() {
     const exportCanvas = document.createElement('canvas');
     exportCanvas.width = T02_WIDTH_PX;
@@ -1468,6 +1481,7 @@ export function createStickersMode(ctx) {
     mount,
     unmount,
     isEmpty,
+    handleBack,
     getExport,
     onSettingsChanged,
   };

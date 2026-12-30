@@ -45,6 +45,18 @@ function replaceAndroidString(xml, key, value, { insertIfMissing = true } = {}) 
   return xml;
 }
 
+function replaceAndroidColor(xml, key, value, { insertIfMissing = true } = {}) {
+  const escaped = escapeXml(value);
+  const re = new RegExp(`(<color\\s+name="${key}"[^>]*>)([\\s\\S]*?)(<\\/color>)`);
+  if (re.test(xml)) {
+    return xml.replace(re, (_, open, _old, close) => `${open}${escaped}${close}`);
+  }
+  if (insertIfMissing && /<\/resources>/.test(xml)) {
+    return xml.replace(/<\/resources>/, () => `    <color name="${key}">${escaped}</color>\n</resources>`);
+  }
+  return xml;
+}
+
 function replacePlistString(plist, key, value, { insertIfMissing = true } = {}) {
   const escaped = escapeXml(value);
   const re = new RegExp(`(<key>${key}<\\/key>\\s*<string>)([\\s\\S]*?)(<\\/string>)`);
@@ -105,7 +117,10 @@ if (fs.existsSync(manifestPath)) {
   manifest.name = brand.name;
   manifest.short_name = brand.shortName;
   manifest.description = brand.tagline;
-  if (brand.themeColor) manifest.theme_color = brand.themeColor;
+  if (brand.themeColor) {
+    manifest.background_color = brand.themeColor;
+    manifest.theme_color = brand.themeColor;
+  }
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
   synced.push('public/manifest.webmanifest');
 }
@@ -123,6 +138,18 @@ if (fs.existsSync(indexPath)) {
     /(<meta\s+name="application-name"\s+content=")[^"]*(")/,
     (_, open, close) => `${open}${escapeHtmlAttr(brand.shortName)}${close}`
   );
+  if (brand.tagline) {
+    html = html.replace(
+      /(<meta\s+name="description"\s+content=")[^"]*(")/,
+      (_, open, close) => `${open}${escapeHtmlAttr(brand.tagline)}${close}`
+    );
+  }
+  if (brand.themeColor) {
+    html = html.replace(
+      /(<meta\s+name="theme-color"\s+content=")[^"]*(")/,
+      (_, open, close) => `${open}${escapeHtmlAttr(brand.themeColor)}${close}`
+    );
+  }
   fs.writeFileSync(indexPath, html);
   synced.push('public/index.html');
 }
@@ -186,6 +213,40 @@ if (fs.existsSync(iosPlistPath)) {
 
   fs.writeFileSync(iosPlistPath, plist);
   synced.push('ios/App/App/Info.plist');
+}
+
+// 7. Update wrangler.jsonc if present
+const wranglerPath = path.join(root, 'wrangler.jsonc');
+if (fs.existsSync(wranglerPath)) {
+  let wrangler = fs.readFileSync(wranglerPath, 'utf8');
+  if (brand.slug) {
+    wrangler = wrangler.replace(
+      /("name"\s*:\s*)"[^"]*"/,
+      (_, prefix) => `${prefix}${JSON.stringify(brand.slug)}`
+    );
+  }
+  if (brand.domain) {
+    wrangler = wrangler.replace(
+      /("pattern"\s*:\s*)"[^"]*"/,
+      (_, prefix) => `${prefix}${JSON.stringify(brand.domain)}`
+    );
+  }
+  fs.writeFileSync(wranglerPath, wrangler);
+  synced.push('wrangler.jsonc');
+}
+
+// 8. Update android/app/src/main/res/values/colors.xml if present
+const androidColorsPath = path.join(root, 'android/app/src/main/res/values/colors.xml');
+if (fs.existsSync(androidColorsPath)) {
+  let colorsXml = fs.readFileSync(androidColorsPath, 'utf8');
+  if (brand.themeColor) {
+    colorsXml = replaceAndroidColor(colorsXml, 'colorPrimary', brand.themeColor);
+  }
+  if (brand.accentColor) {
+    colorsXml = replaceAndroidColor(colorsXml, 'colorAccent', brand.accentColor);
+  }
+  fs.writeFileSync(androidColorsPath, colorsXml);
+  synced.push('android/app/src/main/res/values/colors.xml');
 }
 
 const idSummary = brand.appId ? `${brand.appId} / ${brand.domain}` : brand.domain;

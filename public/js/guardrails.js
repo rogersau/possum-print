@@ -267,7 +267,19 @@ export function canPrint(nowMs = Date.now()) {
   if (settings.cooldownSeconds > 0 && usage.lastPrintAt > 0) {
     const cooldownMs = settings.cooldownSeconds * 1000;
     const elapsedMs = nowMs - usage.lastPrintAt;
-    if (elapsedMs >= 0 && elapsedMs < cooldownMs) {
+    if (elapsedMs < 0) {
+      const backwardSkewMs = usage.lastPrintAt - nowMs;
+      if (backwardSkewMs <= 5000) {
+        return {
+          allowed: false,
+          reason: 'cooldown',
+          waitSeconds: settings.cooldownSeconds,
+          remaining: daily.remaining,
+        };
+      }
+      // Major backward clock step (>5s): do not lock out indefinitely;
+      // allow print so recordPrint() resets lastPrintAt to the current clock.
+    } else if (elapsedMs < cooldownMs) {
       const waitSeconds = Math.ceil((cooldownMs - elapsedMs) / 1000);
       return {
         allowed: false,

@@ -96,13 +96,7 @@ export async function initNativeChrome() {
 
     if (platform === 'android') {
       try {
-        await StatusBar.setBackgroundColor({ color: '#FFF8EE' });
-      } catch (err) {
-        console.warn('StatusBar.setBackgroundColor skipped:', err?.message || err);
-      }
-
-      try {
-        await StatusBar.setOverlaysWebView({ overlay: false });
+        await StatusBar.setOverlaysWebView({ overlay: true });
       } catch (err) {
         console.warn('StatusBar.setOverlaysWebView skipped:', err?.message || err);
       }
@@ -168,14 +162,54 @@ export async function saveOrSharePng(dataUrl, filename = 'possum-sticker.png') {
       ? cleanedName
       : `${cleanedName || 'possum-sticker'}.png`;
 
+    const EXPORT_DIR = 'possum-exports';
+    const MAX_CACHED_EXPORTS = 3;
+    const exportPath = `${EXPORT_DIR}/${safeName}`;
+
+    if (typeof Filesystem.readdir === 'function' && typeof Filesystem.deleteFile === 'function') {
+      try {
+        const { files = [] } = await Filesystem.readdir({
+          path: EXPORT_DIR,
+          directory: Directory.Cache,
+        });
+        const existingFiles = files
+          .map((entry) =>
+            typeof entry === 'string'
+              ? { name: entry, type: 'file', mtime: 0 }
+              : {
+                  name: entry?.name || '',
+                  type: entry?.type || 'file',
+                  mtime: Number(entry?.mtime ?? entry?.ctime ?? 0) || 0,
+                }
+          )
+          .filter((entry) => entry.name && entry.type !== 'directory' && entry.name !== safeName)
+          .sort((a, b) => b.mtime - a.mtime);
+
+        const toPrune = existingFiles.slice(MAX_CACHED_EXPORTS - 1);
+        if (toPrune.length > 0) {
+          await Promise.allSettled(
+            toPrune.map((entry) =>
+              Filesystem.deleteFile({
+                path: `${EXPORT_DIR}/${entry.name}`,
+                directory: Directory.Cache,
+              })
+            )
+          );
+        }
+      } catch {
+        // Directory may not exist yet or readdir may be unavailable; continue cleanly
+      }
+    }
+
     await Filesystem.writeFile({
-      path: safeName,
+      path: exportPath,
       data: base64Data,
       directory: Directory.Cache,
+      recursive: true,
     });
 
     const { uri } = await Filesystem.getUri({
-      path: safeName,
+      path: exportPath,
       directory: Directory.Cache,
     });
 

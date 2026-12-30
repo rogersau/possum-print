@@ -2065,6 +2065,9 @@ svg {
 }
 
 .nap-mascot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   position: relative;
   width: 32px;
   height: 32px;
@@ -2075,6 +2078,15 @@ svg {
   width: 32px;
   height: 32px;
   object-fit: contain;
+}
+
+.nap-mascot .icon--moon {
+  position: absolute;
+  top: -3px;
+  right: -5px;
+  width: 15px !important;
+  height: 15px !important;
+  color: var(--ink);
 }
 
 .nap-mascot__zzz {

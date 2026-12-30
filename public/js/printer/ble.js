@@ -23,6 +23,21 @@ const QUERY_COMMANDS = {
   label: [0x1F, 0x11, 0x19],
 };
 
+// Fixed 3-byte `0x1A <type> <val>` notification types
+const FIXED_3BYTE_TYPES = new Set([0x03, 0x04, 0x05, 0x06, 0x09, 0x0b, 0x0c, 0x0f, 0x17]);
+// Variable-length `0x1A <type> <payload...>` notification types
+const VARIABLE_LENGTH_TYPES = new Set([0x07, 0x08, 0x0d, 0x11]);
+const ALL_KNOWN_FRAME_TYPES = new Set([...FIXED_3BYTE_TYPES, ...VARIABLE_LENGTH_TYPES]);
+
+function dataViewToBytes(dv) {
+  if (!dv) return new Uint8Array(0);
+  if (dv instanceof Uint8Array) return dv;
+  if (dv.buffer instanceof ArrayBuffer) {
+    return new Uint8Array(dv.buffer, dv.byteOffset || 0, dv.byteLength ?? dv.buffer.byteLength);
+  }
+  return new Uint8Array(0);
+}
+
 // Singleton instance
 let sharedInstance = null;
 
@@ -37,6 +52,7 @@ export class BLETransport {
     this.onDisconnect = null;
     this.onPrinterInfo = null; // Callback for printer info updates
     this._useWriteWithResponse = false; // Some devices need writeValue instead of writeValueWithoutResponse
+    this._pendingWaiters = new Set();
     this.printerInfo = {
       battery: null,
       paper: null,
@@ -134,6 +150,13 @@ export class BLETransport {
             optionalServices,
           });
         } catch (filterError) {
+          if (
+            filterError?.name === 'NotFoundError' ||
+            filterError?.name === 'SecurityError' ||
+            (filterError?.name !== 'TypeError' && !/filter/i.test(filterError?.message || ''))
+          ) {
+            throw filterError;
+          }
           console.log('Name filter failed, trying acceptAllDevices:', filterError.message);
           this.device = await navigator.bluetooth.requestDevice({
             acceptAllDevices: true,
@@ -253,6 +276,7 @@ export class BLETransport {
         }
         this.notifyChar = null;
         this._notificationHandler = null;
+        this._cancelPendingWaiters();
         if (this.onDisconnect) this.onDisconnect();
       });
       this.device._hasDisconnectHandler = true;
@@ -294,7 +318,26 @@ export class BLETransport {
     }
 
     console.log('Getting characteristics...');
-    this.writeChar = await this.service.getCharacteristic(BLE.WRITE_CHAR_UUID);
+    let discoveredChars = null;
+    const getAllChars = async () => {
+      if (!discoveredChars) {
+        discoveredChars = await this.service.getCharacteristics();
+      }
+      return discoveredChars;
+    };
+
+    try {
+      this.writeChar = await this.service.getCharacteristic(BLE.WRITE_CHAR_UUID);
+    } catch (e) {
+      const chars = await getAllChars();
+      this.writeChar =
+        chars.find((c) => Boolean(c?.properties?.writeWithoutResponse || c?.properties?.write)) ||
+        null;
+      if (!this.writeChar) {
+        throw new Error(`No writable characteristic found on service: ${e?.message || e}`);
+      }
+      console.log('Discovered fallback write characteristic:', this.writeChar.uuid);
+    }
 
     // Log characteristic properties for debugging
     const props = this.writeChar.properties;
@@ -315,7 +358,17 @@ export class BLETransport {
       console.log('Skipping notifications for this device (previous attempt dropped the connection)');
     } else {
       try {
-        this.notifyChar = await this.service.getCharacteristic(BLE.NOTIFY_CHAR_UUID);
+        try {
+          this.notifyChar = await this.service.getCharacteristic(BLE.NOTIFY_CHAR_UUID);
+        } catch {
+          const chars = await getAllChars();
+          this.notifyChar =
+            chars.find((c) => Boolean(c?.properties?.notify || c?.properties?.indicate)) || null;
+          if (!this.notifyChar) {
+            throw new Error('No notifiable characteristic found on service');
+          }
+          console.log('Discovered fallback notify characteristic:', this.notifyChar.uuid);
+        }
         await this.notifyChar.startNotifications();
 
         // Set up notification handler (store reference for cleanup)
@@ -370,6 +423,18 @@ export class BLETransport {
     this.writeChar = null;
     this.notifyChar = null;
     this._notificationHandler = null;
+    this._cancelPendingWaiters();
+  }
+
+  _cancelPendingWaiters() {
+    for (const cancel of Array.from(this._pendingWaiters)) {
+      try {
+        cancel();
+      } catch {
+        // Ignore waiter cleanup errors
+      }
+    }
+    this._pendingWaiters.clear();
   }
 
   /**
@@ -413,27 +478,52 @@ export class BLETransport {
    * @returns {Promise<DataView|null>} Response data or null if timeout
    */
   async waitForResponse(timeout = 500) {
-    if (!this.notifyChar) {
-      // No notification characteristic, use delay fallback
-      await this.delay(timeout);
+    if (!this.isConnected()) {
       return null;
     }
 
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.notifyChar.removeEventListener('characteristicvaluechanged', handler);
-        resolve(null);
-      }, timeout);
+    const notifyChar = this.notifyChar;
+    if (!notifyChar) {
+      // No notification characteristic, use cancellable delay fallback
+      return new Promise((resolve) => {
+        let settled = false;
+        let timer = null;
+        const cancel = () => {
+          if (settled) return;
+          settled = true;
+          if (timer !== null) clearTimeout(timer);
+          this._pendingWaiters.delete(cancel);
+          resolve(null);
+        };
+        timer = setTimeout(cancel, timeout);
+        this._pendingWaiters.add(cancel);
+      });
+    }
 
-      const handler = (event) => {
-        clearTimeout(timer);
-        this.notifyChar.removeEventListener('characteristicvaluechanged', handler);
-        const data = new Uint8Array(event.target.value.buffer);
-        console.log('[BLE Response]', Array.from(data).map(b => b.toString(16).padStart(2, '0')).join(' '));
-        resolve(event.target.value);
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        notifyChar.removeEventListener('characteristicvaluechanged', handler);
+        this._pendingWaiters.delete(cancel);
+        resolve(result);
       };
 
-      this.notifyChar.addEventListener('characteristicvaluechanged', handler);
+      const cancel = () => finish(null);
+
+      const handler = (event) => {
+        const data = dataViewToBytes(event?.target?.value);
+        console.log('[BLE Response]', Array.from(data).map(b => b.toString(16).padStart(2, '0')).join(' '));
+        finish(event?.target?.value || null);
+      };
+
+      timer = setTimeout(() => finish(null), timeout);
+      this._pendingWaiters.add(cancel);
+      notifyChar.addEventListener('characteristicvaluechanged', handler);
     });
   }
 
@@ -449,34 +539,54 @@ export class BLETransport {
    * @returns {Promise<'complete'|'cancelled'|'timeout'>}
    */
   async waitForPrintComplete(timeout = 30000) {
+    if (!this.isConnected()) {
+      return 'cancelled';
+    }
+
     const notifyChar = this.notifyChar;
     if (!notifyChar) {
       // No notifications (e.g. some Android Chrome stacks). Fall back to a
-      // conservative delay so the caller still does not start the next job
-      // while the printer is busy.
-      await this.delay(timeout);
-      return 'timeout';
+      // conservative cancellable delay so disconnect settles immediately.
+      return new Promise((resolve) => {
+        let settled = false;
+        let timer = null;
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          if (timer !== null) clearTimeout(timer);
+          this._pendingWaiters.delete(cancel);
+          resolve(result);
+        };
+        const cancel = () => finish('cancelled');
+        timer = setTimeout(() => finish('timeout'), timeout);
+        this._pendingWaiters.add(cancel);
+      });
     }
 
     return new Promise((resolve) => {
       let buffer = [];
+      let settled = false;
       let timer = null;
       let handler = null;
 
-      const cleanup = () => {
-        if (timer) clearTimeout(timer);
-        notifyChar.removeEventListener('characteristicvaluechanged', handler);
-      };
-
       const finish = (result) => {
-        cleanup();
+        if (settled) return;
+        settled = true;
+        if (timer !== null) clearTimeout(timer);
+        notifyChar.removeEventListener('characteristicvaluechanged', handler);
+        this._pendingWaiters.delete(cancel);
         resolve(result);
       };
+
+      const cancel = () => finish('cancelled');
 
       timer = setTimeout(() => finish('timeout'), timeout);
 
       handler = (event) => {
-        buffer.push(...new Uint8Array(event.target.value.buffer));
+        const bytes = dataViewToBytes(event?.target?.value);
+        for (let k = 0; k < bytes.length; k++) {
+          buffer.push(bytes[k]);
+        }
 
         for (let i = 0; i + 2 < buffer.length; i++) {
           if (buffer[i] === 0x1a && buffer[i + 1] === 0x0f && buffer[i + 2] === 0x0c) {
@@ -493,6 +603,7 @@ export class BLETransport {
         if (buffer.length > 64) buffer = buffer.slice(-64);
       };
 
+      this._pendingWaiters.add(cancel);
       notifyChar.addEventListener('characteristicvaluechanged', handler);
     });
   }
@@ -567,132 +678,192 @@ export class BLETransport {
 
   /**
    * Handle notification data from printer
-   * Response format: 0x1A, type, data...
+   * Handles single frames and multiple concatenated 0x1A frames in one notification packet.
    */
   handleNotification(event) {
-    const data = new Uint8Array(event.target.value.buffer);
-    console.log('[BLE <<<]', Array.from(data).map(b => b.toString(16).padStart(2, '0')).join(' '));
+    const bytes = dataViewToBytes(event?.target?.value);
+    if (bytes.length === 0) return;
 
-    if (data.length < 2) return;
+    console.log('[BLE <<<]', Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(' '));
+
+    if (bytes.length < 2) return;
 
     // Handle special result/printer type responses (2-3 bytes)
-    if (data.length === 2 && data[0] === 0x01) {
-      console.log('Result:', data[1]);
+    if (bytes.length === 2 && bytes[0] === 0x01) {
+      console.log('Result:', bytes[1]);
       return;
     }
-    if (data.length === 3 && data[0] === 0x02) {
-      console.log('Printer type:', data[1]);
+    if (bytes.length === 3 && bytes[0] === 0x02) {
+      console.log('Printer type:', bytes[1]);
       return;
     }
 
-    // Standard response format: 0x1A, type, data...
-    if (data[0] !== 0x1A) return;
-    if (data.length < 3) return; // Need at least 3 bytes for type + value
+    let i = 0;
+    while (i < bytes.length) {
+      if (bytes[i] !== 0x1a) {
+        i++;
+        continue;
+      }
 
-    const type = data[1];
-    let value = null;
+      if (i + 2 >= bytes.length) {
+        break;
+      }
+
+      const type = bytes[i + 1];
+
+      if (FIXED_3BYTE_TYPES.has(type)) {
+        const rawVal = bytes[i + 2];
+        this._decodeFixedFrame(type, rawVal);
+        i += 3;
+        continue;
+      }
+
+      if (VARIABLE_LENGTH_TYPES.has(type)) {
+        let end = i + 3;
+        while (end < bytes.length) {
+          if (
+            bytes[end] === 0x1a &&
+            end + 2 < bytes.length &&
+            ALL_KNOWN_FRAME_TYPES.has(bytes[end + 1])
+          ) {
+            break;
+          }
+          end++;
+        }
+        const payload = bytes.subarray(i + 2, end);
+        this._decodeVariableFrame(type, payload);
+        i = end;
+        continue;
+      }
+
+      // Unknown frame type — advance past 0x1A and keep scanning for valid frames
+      console.log('Unknown response type:', type.toString(16));
+      i += 1;
+    }
+  }
+
+  _emitInfo(field, value) {
+    console.log(`Printer ${field}:`, value);
+    if (this.onPrinterInfo) {
+      this.onPrinterInfo(field, value, this.printerInfo);
+    }
+  }
+
+  _decodeFixedFrame(type, rawVal) {
     let field = null;
+    let value = null;
 
     switch (type) {
       case 0x03: // Hot/heating status
-        if (data[2] === 0xA9) value = -1;
-        else if (data[2] === 0xA8) value = 0;
+        if (rawVal === 0xa9) value = -1;
+        else if (rawVal === 0xa8) value = 0;
         else value = 1;
         field = 'hot';
         break;
 
       case 0x04: // Battery
-        if (data[2] === 0xA4) value = 0;
-        else if (data[2] === 0xA3) value = 3;
-        else if (data[2] === 0xA2) value = 5;
-        else if (data[2] === 0xA1) value = 10;
-        else value = data[2];
+        if (rawVal === 0xa4) value = 0;
+        else if (rawVal === 0xa3) value = 3;
+        else if (rawVal === 0xa2) value = 5;
+        else if (rawVal === 0xa1) value = 10;
+        else if (rawVal <= 100) value = rawVal;
+        else return;
         field = 'battery';
         this.printerInfo.battery = value;
         break;
 
       case 0x05: // Cover (0x98 = closed, 0x99 = open on Phomemo T02/M02 firmware)
-        value = data[2] === 0x99 ? 'open' : (data[2] === 0x98 ? 'closed' : 'unknown');
+        value = rawVal === 0x99 ? 'open' : (rawVal === 0x98 ? 'closed' : 'unknown');
         field = 'cover';
         this.printerInfo.cover = value;
         break;
 
       case 0x06: // Paper
-        value = data[2] === 0x88 ? 'out' : 'ok';
+        value = rawVal === 0x88 ? 'out' : 'ok';
         field = 'paper';
         this.printerInfo.paper = value;
         break;
 
-      case 0x07: // Firmware
-        value = this.data2dots(data, 2);
-        field = 'firmware';
-        this.printerInfo.firmware = value;
-        break;
-
-      case 0x08: // Serial
-        value = this.data2string(data, 2);
-        field = 'serial';
-        this.printerInfo.serial = value;
-        break;
-
       case 0x09: // Power
-        value = data[2];
+        value = rawVal;
         field = 'power';
         this.printerInfo.power = value;
         break;
 
-      case 0x0B: // Print status
-        value = data[2] === 0xB8 ? -1 : data[2];
+      case 0x0b: // Print status
+        value = rawVal === 0xb8 ? -1 : rawVal;
         field = 'print';
         break;
 
-      case 0x0C: // Label
-        if (data[2] === 0x0B) value = 0;
-        else if (data[2] === 0x26) value = 3;
+      case 0x0c: // Label
+        if (rawVal === 0x0b) value = 0;
+        else if (rawVal === 0x26) value = 3;
         else value = 2;
         field = 'label';
         this.printerInfo.label = value;
         break;
 
-      case 0x0D: // MAC
-        value = this.data2string(data, 2);
-        field = 'mac';
-        this.printerInfo.mac = value;
-        break;
-
-      case 0x0F: // Print status alt
-        value = data[2] === 0x0C ? 1 : data[2];
+      case 0x0f: // Print status alt
+        value = rawVal === 0x0c ? 1 : rawVal;
         field = 'print';
         break;
 
-      case 0x11: // Version
-        value = this.data2dots(data, 2);
-        field = 'version';
-        this.printerInfo.version = value;
-        break;
-
       case 0x17: // Chip
-        value = data[2];
+        value = rawVal;
         field = 'chip';
         break;
 
       default:
-        console.log('Unknown response type:', type.toString(16));
         return;
     }
 
-    console.log(`Printer ${field}:`, value);
+    if (field !== null) {
+      this._emitInfo(field, value);
+    }
+  }
 
-    // Notify callback if set
-    if (this.onPrinterInfo) {
-      this.onPrinterInfo(field, value, this.printerInfo);
+  _decodeVariableFrame(type, payload) {
+    let field = null;
+    let value = null;
+
+    switch (type) {
+      case 0x07: // Firmware
+        value = this.data2dots(payload, 0);
+        field = 'firmware';
+        this.printerInfo.firmware = value;
+        break;
+
+      case 0x08: // Serial
+        value = this.data2string(payload, 0);
+        field = 'serial';
+        this.printerInfo.serial = value;
+        break;
+
+      case 0x0d: // MAC
+        value = this.data2string(payload, 0);
+        field = 'mac';
+        this.printerInfo.mac = value;
+        break;
+
+      case 0x11: // Version
+        value = this.data2dots(payload, 0);
+        field = 'version';
+        this.printerInfo.version = value;
+        break;
+
+      default:
+        return;
+    }
+
+    if (field !== null) {
+      this._emitInfo(field, value);
     }
   }
 
   /**
    * Convert data bytes to dot-separated string (for firmware/version)
    */
-  data2dots(data, start) {
+  data2dots(data, start = 0) {
     let str = '';
     for (let i = start; i < data.length; i++) {
       str += data[i];
@@ -704,9 +875,10 @@ export class BLETransport {
   /**
    * Convert data bytes to ASCII string
    */
-  data2string(data, start) {
+  data2string(data, start = 0) {
     let str = '';
     for (let i = start; i < data.length; i++) {
+      if (data[i] === 0x00) break;
       str += String.fromCharCode(data[i]);
     }
     return str;
@@ -733,7 +905,7 @@ export class BLETransport {
   /**
    * Query all available printer info
    */
-  async queryAll() {
+  async queryAll({ shouldCancel = null } = {}) {
     if (!this.isConnected()) {
       throw new Error('Not connected');
     }
@@ -747,10 +919,16 @@ export class BLETransport {
     console.log('Querying all printer info...');
 
     // Query each type with a small delay between
-    const queries = ['battery', 'paper', 'firmware', 'serial'];
+    const queries = ['battery', 'paper', 'firmware', 'serial', 'cover'];
     for (const q of queries) {
+      if (typeof shouldCancel === 'function' && shouldCancel()) {
+        return;
+      }
       try {
         await this.query(q);
+        if (typeof shouldCancel === 'function' && shouldCancel()) {
+          return;
+        }
         await this.delay(100);
       } catch (e) {
         console.warn(`Query ${q} failed:`, e.message);

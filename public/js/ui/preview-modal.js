@@ -100,6 +100,8 @@ export function createPreviewModal({
   let progressPercent = 0;
   let lastErrorMessage = '';
   let lastTickKey = '';
+  let lastDailyKey = '';
+  let renderedCooldown = false;
   let frozenCanvas = null;
   let sessionMeta = {
     modeName: 'doodle',
@@ -147,6 +149,7 @@ export function createPreviewModal({
     isOpen = false;
     isPrinting = false;
     isConnecting = false;
+    renderedCooldown = false;
     cleanupSubscriptions();
     if (dialogEl.open) {
       dialogEl.close();
@@ -246,14 +249,20 @@ export function createPreviewModal({
 
   async function handleRecheckFromModal() {
     playPop();
+    if (printerController.getStatus().printing) {
+      onToast?.('Wait for printing to finish before rechecking.');
+      return;
+    }
     try {
       if (printerController.isConnected()) {
-        await printerController.transport.queryAll();
-        if (printerController.isConnected() && printerController.transport.notifyChar) {
-          await printerController.transport.delay(100);
-          await printerController.transport.query('cover');
+        const ok = await printerController.refreshStatus();
+        if (ok) {
+          onToast?.('Checked printer status!');
+        } else if (printerController.getStatus().printing) {
+          onToast?.('Wait for printing to finish before rechecking.');
+        } else {
+          onToast?.('Could not check printer status right now.');
         }
-        onToast?.('Checked printer status!');
       }
     } catch {
       onToast?.('Could not check printer status right now.');
@@ -360,6 +369,27 @@ export function createPreviewModal({
     if (label) label.textContent = `${progressPercent}%`;
   }
 
+  function updateCooldownInPlace(gate) {
+    const ringEl = dialogEl.querySelector('.cooldown-ring');
+    const secsEl = dialogEl.querySelector('.cooldown-ring__secs');
+    const titleEl = dialogEl.querySelector('.preview-alert__title');
+    const waitLabelEl = dialogEl.querySelector('[data-action="confirm-print"] [data-cooldown-label]');
+    if (!ringEl || !secsEl || !titleEl || !waitLabelEl) {
+      return false;
+    }
+
+    const settings = getSettings();
+    const totalSec = Math.max(1, settings.cooldownSeconds);
+    const secs = Math.max(1, Math.ceil(gate.waitSeconds || 1));
+    const frac = Math.max(0, Math.min(1, (gate.waitSeconds || 0) / totalSec));
+
+    ringEl.style.setProperty('--cooldown-progress', frac.toFixed(4));
+    secsEl.textContent = `${secs}s`;
+    titleEl.textContent = `Quick breather… ${secs}s`;
+    waitLabelEl.textContent = `Wait ${secs}s`;
+    return true;
+  }
+
   function createPreviewToolsRow({ showZoom, showSave }) {
     if (!showZoom && !showSave) return null;
 
@@ -406,6 +436,7 @@ export function createPreviewModal({
     const gate = canPrint();
     const lengthCm = (frozenCanvas.height / 80).toFixed(1);
     lastTickKey = `${gate.reason}:${gate.waitSeconds}:${daily.dateKey}:${daily.remaining}`;
+    lastDailyKey = `${daily.dateKey}:${daily.remaining}:${daily.limit}`;
 
     const zeroTickets = !sessionMeta.isTestStrip && !gate.allowed && gate.reason === 'limit';
     const inCooldown = !sessionMeta.isTestStrip && !gate.allowed && gate.reason === 'cooldown';
@@ -414,6 +445,7 @@ export function createPreviewModal({
     const coverOpen = status.connected && isCoverOpen(status);
     const paperEmpty = status.connected && isPaperEmpty(status);
     const hasWarning = coverOpen || paperEmpty;
+    renderedCooldown = Boolean(phase === 'review' && !zeroTickets && !isDemo && inCooldown);
 
     dialogEl.innerHTML = '';
 
@@ -657,8 +689,8 @@ export function createPreviewModal({
       const demoNote = document.createElement('p');
       demoNote.className = 'sheet__status';
       demoNote.textContent = isNativeApp()
-        ? 'Bluetooth is currently unavailable on this device. You can still save or share this exact 384px thermal PNG.'
-        : 'Demo mode: save this exact 384px thermal PNG now, or open in Chrome to print on Bluetooth.';
+        ? `Bluetooth is currently unavailable on this device. You can still save or share this exact ${frozenCanvas.width}px thermal PNG.`
+        : `Demo mode: save this exact ${frozenCanvas.width}px thermal PNG now, or open in Chrome to print on Bluetooth.`;
       body.appendChild(demoNote);
     } else if (inCooldown) {
       const totalSec = Math.max(1, settings.cooldownSeconds);
@@ -708,6 +740,7 @@ export function createPreviewModal({
       recheckBtn.type = 'button';
       recheckBtn.className = 'btn btn--tool';
       recheckBtn.dataset.action = 'recheck-printer';
+      recheckBtn.disabled = Boolean(status.printing);
       recheckBtn.innerHTML = `<span class="btn__face">${icon('refresh', 20)}<span>Recheck</span></span>`;
       recheckBtn.addEventListener('click', handleRecheckFromModal);
 
@@ -746,7 +779,7 @@ export function createPreviewModal({
       waitBtn.className = 'btn btn--primary btn--large';
       waitBtn.disabled = true;
       waitBtn.dataset.action = 'confirm-print';
-      waitBtn.innerHTML = `<span class="btn__face">${icon('clock', 26)}<span>Wait ${gate.waitSeconds}s</span></span>`;
+      waitBtn.innerHTML = `<span class="btn__face">${icon('clock', 26)}<span data-cooldown-label>Wait ${gate.waitSeconds}s</span></span>`;
       footer.appendChild(waitBtn);
     } else if (isDisconnected) {
       const connectBtn = document.createElement('button');
@@ -803,13 +836,17 @@ export function createPreviewModal({
 
     const settings = getSettings();
     const maxHeightPx = isTestStrip ? 320 : mmToPx(settings.maxLengthMm);
+    const targetWidth =
+      typeof printerController.getTargetWidthPx === 'function'
+        ? printerController.getTargetWidthPx(settings.printerModel)
+        : T02_WIDTH_PX;
 
     // Freeze the exact 1-bit thermal bitmap immediately (sent untouched to printer)
     frozenCanvas = canvasToThermalCanvas(sourceCanvas, {
       mode: ditherMode || 'threshold',
       brightness: Number(brightness) || 0,
       contrast: Number(contrast) || 0,
-      targetWidth: T02_WIDTH_PX,
+      targetWidth,
       maxHeightPx,
     });
 
@@ -847,9 +884,22 @@ export function createPreviewModal({
       const daily = getDailyState();
       const gate = canPrint();
       const nextKey = `${gate.reason}:${gate.waitSeconds}:${daily.dateKey}:${daily.remaining}`;
-      if (nextKey !== lastTickKey) {
-        render();
+      if (nextKey === lastTickKey) return;
+
+      const nextDailyKey = `${daily.dateKey}:${daily.remaining}:${daily.limit}`;
+      const canUpdateInPlace =
+        renderedCooldown &&
+        !sessionMeta.isTestStrip &&
+        !gate.allowed &&
+        gate.reason === 'cooldown' &&
+        nextDailyKey === lastDailyKey;
+
+      if (canUpdateInPlace && updateCooldownInPlace(gate)) {
+        lastTickKey = nextKey;
+        return;
       }
+
+      render();
     }, 1000);
   }
 

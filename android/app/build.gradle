@@ -13,6 +13,7 @@ android {
     defaultConfig {
         applicationId "com.maybalco.possumprint"
         minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode Integer.parseInt(System.getenv("ANDROID_VERSION_CODE") ?: "100")
         versionName(System.getenv("ANDROID_VERSION_NAME") ?: "1.1.0")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

@@ -24,7 +24,7 @@
     "StatusBar": {
       "style": "LIGHT",
       "backgroundColor": "#FFF8EE",
-      "overlaysWebView": false
+      "overlaysWebView": true
     },
     "BluetoothLe": {
       "displayStrings": {

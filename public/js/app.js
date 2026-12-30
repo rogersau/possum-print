@@ -495,12 +495,14 @@ function updatePrintAction() {
   if (check.reason === 'cooldown') {
     if (!cooldownInterval) {
       cooldownInterval = setInterval(() => {
-        const latest = canPrint();
         updatePrintAction();
-        topBar.update();
-        if (latest.reason !== 'cooldown' && cooldownInterval) {
-          clearInterval(cooldownInterval);
-          cooldownInterval = null;
+        const latest = canPrint();
+        if (latest.reason !== 'cooldown') {
+          if (cooldownInterval) {
+            clearInterval(cooldownInterval);
+            cooldownInterval = null;
+          }
+          topBar.update();
         }
       }, 250);
     }
@@ -509,12 +511,17 @@ function updatePrintAction() {
     cooldownInterval = null;
   }
 
-  printBtn.disabled = empty;
-  delete printBtn.dataset.state;
-  printBtn.classList.remove('btn--hero', 'btn--fill', 'btn--primary');
-
   if (empty) {
-    printBtn.setAttribute('aria-label', 'Print sticker (add something to paper first)');
+    const disabledReason = activeMode?.getDisabledPrintReason?.();
+    printBtn.disabled = true;
+    delete printBtn.dataset.state;
+    printBtn.classList.remove('btn--hero', 'btn--fill', 'btn--primary');
+    printBtn.setAttribute(
+      'aria-label',
+      disabledReason
+        ? `Print disabled — ${disabledReason}`
+        : 'Print sticker (add something to paper first)'
+    );
     printBtn.innerHTML = `
       <span class="btn__face">
         ${icon('printer', 26)}
@@ -526,13 +533,15 @@ function updatePrintAction() {
 
   // Zero tickets precedes cooldown
   if (check.reason === 'limit') {
+    printBtn.disabled = false;
     printBtn.dataset.state = 'nap';
+    printBtn.classList.remove('btn--hero', 'btn--fill', 'btn--primary');
     printBtn.setAttribute('aria-label', 'Nap time — 0 prints left today. Tap to view or save.');
     printBtn.innerHTML = `
       <span class="btn__face">
         <span class="nap-mascot" aria-hidden="true">
-          <img src="./assets/icons/mascot.svg" alt="" width="28" height="28">
-          ${icon('moon', 16)}
+          <img src="./assets/icons/mascot.svg" alt="" width="32" height="32">
+          ${icon('moon', 15)}
         </span>
         <span>Nap time</span>
       </span>
@@ -544,9 +553,29 @@ function updatePrintAction() {
     const total = Math.max(1, settings.cooldownSeconds || 1);
     const secs = Math.max(1, Math.ceil(check.waitSeconds || 1));
     const progress = Math.max(0, Math.min(1, (check.waitSeconds || 0) / total));
+    const cooldownLabel = `Wait ${secs} seconds before printing again. Tap to preview or save.`;
+
+    printBtn.disabled = false;
+    printBtn.classList.remove('btn--hero', 'btn--fill', 'btn--primary');
+
+    if (printBtn.dataset.state === 'cooldown') {
+      const ringEl = printBtn.querySelector('.cooldown-ring');
+      const secsEl = printBtn.querySelector('.cooldown-ring__secs');
+      if (ringEl && secsEl) {
+        ringEl.style.setProperty('--cooldown-progress', progress.toFixed(3));
+        const secsText = String(secs);
+        if (secsEl.textContent !== secsText) {
+          secsEl.textContent = secsText;
+        }
+        if (printBtn.getAttribute('aria-label') !== cooldownLabel) {
+          printBtn.setAttribute('aria-label', cooldownLabel);
+        }
+        return;
+      }
+    }
 
     printBtn.dataset.state = 'cooldown';
-    printBtn.setAttribute('aria-label', `Wait ${secs} seconds before printing again. Tap to preview or save.`);
+    printBtn.setAttribute('aria-label', cooldownLabel);
     printBtn.innerHTML = `
       <span class="btn__face">
         <span class="cooldown-ring" style="--cooldown-progress:${progress.toFixed(3)}" aria-hidden="true">
@@ -556,13 +585,16 @@ function updatePrintAction() {
           </svg>
           <span class="cooldown-ring__secs">${secs}</span>
         </span>
-        <span>${secs}s</span>
+        <span>Wait</span>
       </span>
     `;
     return;
   }
 
   // Ready state: raised hero by default, flat green when Play owns the hero slot
+  printBtn.disabled = false;
+  delete printBtn.dataset.state;
+  printBtn.classList.remove('btn--hero', 'btn--fill', 'btn--primary');
   printBtn.classList.add('btn--primary', printHeroMode ? 'btn--hero' : 'btn--fill');
   printBtn.setAttribute('aria-label', 'Preview and print sticker');
   printBtn.innerHTML = `
@@ -643,14 +675,16 @@ if (
 // ============================================================================
 if (isNativeApp()) {
   registerAndroidBackHandler(() => {
-    const openDialogs = Array.from(document.querySelectorAll('dialog[open]'));
-    if (openDialogs.length === 0) {
-      return false; // Let Android minimize/exit normally
-    }
-
     // Never dismiss or exit while a BLE print job is actively streaming
     if (printerController.getStatus().printing) {
       return true;
+    }
+
+    const openDialogs = Array.from(document.querySelectorAll('dialog[open]'));
+    if (openDialogs.length === 0) {
+      if (topBar.handleBack?.()) return true;
+      if (activeMode?.handleBack?.()) return true;
+      return false; // Let Android minimize/exit normally
     }
 
     const activeDialog = document.activeElement?.closest?.('dialog[open]');

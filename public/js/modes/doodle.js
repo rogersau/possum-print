@@ -254,11 +254,40 @@ export function createDoodleMode(ctx) {
   }
 
   function captureSnapshot() {
-    return {
-      width: draftCanvas.width,
-      height: draftCanvas.height,
-      imageData: draftCtx.getImageData(0, 0, draftCanvas.width, draftCanvas.height),
-    };
+    const width = draftCanvas.width;
+    const height = draftCanvas.height;
+    const data = draftCtx.getImageData(0, 0, width, height).data;
+    const pixelCount = width * height;
+    const bits = new Uint8Array(Math.ceil(pixelCount / 8));
+
+    for (let i = 0; i < pixelCount; i++) {
+      const idx = i * 4;
+      // 1 = dark ink pixel (< 128), 0 = white paper
+      if (data[idx + 3] > 20 && (data[idx] + data[idx + 1] + data[idx + 2]) < 384) {
+        bits[i >> 3] |= 1 << (i & 7);
+      }
+    }
+
+    return { width, height, bits };
+  }
+
+  function unpackSnapshot(snapshot) {
+    const { width, height, bits } = snapshot;
+    const imageData = draftCtx.createImageData(width, height);
+    const data = imageData.data;
+    const pixelCount = width * height;
+
+    for (let i = 0; i < pixelCount; i++) {
+      const isDark = (bits[i >> 3] & (1 << (i & 7))) !== 0;
+      const v = isDark ? 0 : 255;
+      const idx = i * 4;
+      data[idx] = v;
+      data[idx + 1] = v;
+      data[idx + 2] = v;
+      data[idx + 3] = 255;
+    }
+
+    return imageData;
   }
 
   function pushUndoSnapshot(snapshot) {
@@ -291,14 +320,38 @@ export function createDoodleMode(ctx) {
 
   function restoreSnapshot(snapshot) {
     if (!snapshot) return;
+    const prevScroll = zoomOpen && zoomStageEl ? zoomStageEl.scrollTop : 0;
+    const activeZoomEl =
+      zoomOpen && zoomDialogEl && zoomDialogEl.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+
     applyDraftSize(snapshot.height, false);
-    draftCtx.putImageData(snapshot.imageData, 0, 0);
+    const unpacked = unpackSnapshot(snapshot);
+    draftCtx.putImageData(unpacked, 0, 0);
     recomputeEmptyAndNotify();
     syncVisibleCanvases();
     renderOverlay();
     syncTrayStates();
-    if (zoomOpen) {
-      renderZoomDialog();
+
+    if (zoomOpen && zoomDialogEl) {
+      const zPaper = zoomStageEl?.querySelector('.paper');
+      if (zPaper) {
+        zPaper.style.setProperty('--paper-rows', String(draftHeight));
+      }
+      applyZoomStageLayout();
+      syncZoomMirrorGuide();
+      updateZoomToolbarStates();
+      if (zoomStageEl) {
+        zoomStageEl.scrollTop = prevScroll;
+      }
+      if (activeZoomEl) {
+        if (activeZoomEl.disabled) {
+          zoomDialogEl.querySelector('[data-action="zoom-done"]')?.focus({ preventScroll: true });
+        } else if (document.activeElement !== activeZoomEl && activeZoomEl.isConnected) {
+          activeZoomEl.focus({ preventScroll: true });
+        }
+      }
     }
   }
 
@@ -2187,6 +2240,19 @@ export function createDoodleMode(ctx) {
     return blank;
   }
 
+  function handleBack() {
+    if (placement) {
+      cancelStickerPlacement();
+      return true;
+    }
+    if (pendingCrop) {
+      pendingCrop = null;
+      renderOverlay();
+      return true;
+    }
+    return false;
+  }
+
   function getExport() {
     const cleanCopyCanvas = createWhiteCanvas(T02_WIDTH_PX, draftHeight);
     const exportCtx = cleanCopyCanvas.getContext('2d');
@@ -2229,6 +2295,7 @@ export function createDoodleMode(ctx) {
     mount,
     unmount,
     isEmpty,
+    handleBack,
     getExport,
     onSettingsChanged,
   };

@@ -166,6 +166,39 @@ function drawCenterCropped(source, targetCanvas) {
 }
 
 /**
+ * Draw an imported photo onto an opaque white target canvas preserving natural aspect ratio:
+ * - Proportional fit for standard / ultra-wide photos (no cropping)
+ * - Clean vertical center-crop only when the natural aspect height exceeded maxHeightPx
+ */
+function drawImportFitted(source, targetCanvas) {
+  const tw = targetCanvas.width;
+  const th = targetCanvas.height;
+  const sw = source.videoWidth || source.naturalWidth || source.width || tw;
+  const sh = source.videoHeight || source.naturalHeight || source.height || th;
+  const cctx = targetCanvas.getContext('2d', { willReadFrequently: true });
+
+  cctx.fillStyle = '#ffffff';
+  cctx.fillRect(0, 0, tw, th);
+
+  if (sw <= 0 || sh <= 0) return;
+
+  const proportionalH = Math.round((sh / sw) * tw);
+  if (proportionalH > th) {
+    // Only center-crop when height was clamped at getMaxHeightPx()
+    drawCenterCropped(source, targetCanvas);
+    return;
+  }
+
+  const drawW = tw;
+  const drawH = Math.max(1, Math.min(th, proportionalH));
+  const drawY = Math.floor((th - drawH) / 2);
+
+  cctx.imageSmoothingEnabled = true;
+  cctx.imageSmoothingQuality = 'high';
+  cctx.drawImage(source, 0, 0, sw, sh, 0, drawY, drawW, drawH);
+}
+
+/**
  * Downscale a loaded image/video frame into a compact in-memory canvas
  * so captured or imported raw frames can be re-filtered cleanly without high RAM usage.
  */
@@ -250,16 +283,22 @@ export function createPhotoboothMode(ctx) {
   // Track currently rendered tray UI mode so in-place updates preserve focus!
   let renderedTrayMode = null; // 'none' | 'live' | 'complete-camera' | 'complete-import'
 
-  // Reusable scratch canvas for live center-crop
+  // Reusable scratch canvases for live center-crop, lens twist, and dithering
   const cropCanvas = document.createElement('canvas');
   cropCanvas.width = T02_WIDTH_PX;
   cropCanvas.height = T02_WIDTH_PX;
+  const twistScratchCanvas = document.createElement('canvas');
+  twistScratchCanvas.width = T02_WIDTH_PX;
+  twistScratchCanvas.height = T02_WIDTH_PX;
+  const ditherScratchCanvas = document.createElement('canvas');
+  ditherScratchCanvas.width = T02_WIDTH_PX;
+  ditherScratchCanvas.height = T02_WIDTH_PX;
 
-  // Hidden file input for local gallery photo imports
+  // Visually-hidden file input attached to document.body while mounted (iOS Safari / WKWebView safe)
   const fileInput = document.createElement('input');
   fileInput.type = 'file';
   fileInput.accept = 'image/*';
-  fileInput.hidden = true;
+  fileInput.className = 'sr-only';
   fileInput.setAttribute('aria-hidden', 'true');
   fileInput.tabIndex = -1;
 
@@ -285,6 +324,13 @@ export function createPhotoboothMode(ctx) {
     const shotH = Math.min(defaultPerShot, maxPerShot);
     const totalH = shotH * count + separators;
     return { shotH, totalH };
+  }
+
+  function getImportHeight(rawCanvas) {
+    const rw = Math.max(1, rawCanvas?.width || T02_WIDTH_PX);
+    const rh = Math.max(1, rawCanvas?.height || T02_WIDTH_PX);
+    const proportionalH = Math.round((rh / rw) * T02_WIDTH_PX);
+    return Math.max(160, Math.min(getMaxHeightPx(), proportionalH));
   }
 
   function resizePaper(heightPx) {
@@ -313,12 +359,16 @@ export function createPhotoboothMode(ctx) {
 
   // --- Thermal Processing Pipeline (shared by live viewfinder AND capture/import!) ---
 
-  function processShotToImageData(rawSource, shotH, fromFrontCam, allowMirror) {
+  function processShotToImageData(rawSource, shotH, fromFrontCam, allowMirror, preserveImportAspect = false) {
     if (cropCanvas.width !== T02_WIDTH_PX || cropCanvas.height !== shotH) {
       cropCanvas.width = T02_WIDTH_PX;
       cropCanvas.height = shotH;
     }
-    drawCenterCropped(rawSource, cropCanvas);
+    if (preserveImportAspect) {
+      drawImportFitted(rawSource, cropCanvas);
+    } else {
+      drawCenterCropped(rawSource, cropCanvas);
+    }
 
     // Front selfie camera naturally mirrors; Mirror toggle flips camera capture visibly
     // Imported photos hide capture-only Mirror toggle so they never mirror unexpectedly
@@ -329,6 +379,7 @@ export function createPhotoboothMode(ctx) {
     const twisted = applyLensTwist(cropCanvas, {
       mirror: effectiveMirror,
       bigHead,
+      scratchCanvas: twistScratchCanvas,
     });
 
     return ditherToImageData(twisted, {
@@ -338,11 +389,12 @@ export function createPhotoboothMode(ctx) {
       brightness: filterMode === 'threshold' ? woodcutBrightness : 0,
       contrast: 0,
       threshold: 140,
+      scratchCanvas: ditherScratchCanvas,
     });
   }
 
-  function processShotToCanvas(rawSource, shotH, fromFrontCam, allowMirror) {
-    const imageData = processShotToImageData(rawSource, shotH, fromFrontCam, allowMirror);
+  function processShotToCanvas(rawSource, shotH, fromFrontCam, allowMirror, preserveImportAspect = false) {
+    const imageData = processShotToImageData(rawSource, shotH, fromFrontCam, allowMirror, preserveImportAspect);
     const out = document.createElement('canvas');
     out.width = imageData.width;
     out.height = imageData.height;
@@ -362,8 +414,17 @@ export function createPhotoboothMode(ctx) {
       return null;
     }
 
-    const allowMirror = sourceKind !== 'import';
-    const { shotH, totalH } = getStripMetrics(count);
+    const isImport = sourceKind === 'import';
+    const allowMirror = !isImport;
+    let shotH;
+    let totalH;
+    if (isImport) {
+      shotH = getImportHeight(rawShots[0].rawCanvas);
+      totalH = shotH;
+    } else {
+      ({ shotH, totalH } = getStripMetrics(count));
+    }
+
     const strip = document.createElement('canvas');
     strip.width = T02_WIDTH_PX;
     strip.height = totalH;
@@ -378,7 +439,8 @@ export function createPhotoboothMode(ctx) {
         entry.rawCanvas,
         shotH,
         entry.fromFrontCam,
-        allowMirror
+        allowMirror,
+        isImport
       );
       const y = i * (shotH + SEPARATOR_PX);
       sctx.drawImage(ditheredShot, 0, y);
@@ -1532,6 +1594,9 @@ export function createPhotoboothMode(ctx) {
     mounted = true;
     renderedTrayMode = null;
     paperEl?.classList.add('paper--pixelated');
+    if (!fileInput.isConnected && document.body) {
+      document.body.appendChild(fileInput);
+    }
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     if (completedStripCanvas && rawShots.length > 0 && sourceKind !== 'none') {
@@ -1548,6 +1613,10 @@ export function createPhotoboothMode(ctx) {
     mounted = false;
     renderedTrayMode = null;
     document.removeEventListener('visibilitychange', handleVisibilityChange);
+
+    if (fileInput.isConnected) {
+      fileInput.remove();
+    }
 
     if (effectsSheetOpen) {
       closePickerSheet?.();
@@ -1566,6 +1635,19 @@ export function createPhotoboothMode(ctx) {
 
   function isEmpty() {
     return !completedStripCanvas || isCapturing;
+  }
+
+  function handleBack() {
+    if (isCapturing) {
+      cancelCaptureSequence('Cancelled!');
+      return true;
+    }
+    if (effectsSheetOpen) {
+      closePickerSheet?.();
+      effectsSheetOpen = false;
+      return true;
+    }
+    return false;
   }
 
   function getExport() {
@@ -1601,6 +1683,7 @@ export function createPhotoboothMode(ctx) {
     mount,
     unmount,
     isEmpty,
+    handleBack,
     getExport,
     onSettingsChanged,
   };

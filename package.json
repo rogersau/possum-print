@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Possum Print — offline-first kids sticker studio (Web PWA + Native Android & iOS) for Phomemo T02 thermal printers",
   "scripts": {
+    "test": "node --test tests/*.test.mjs",
     "brand:sync": "node scripts/sync-brand.mjs",
     "native:bundle": "esbuild src/native/cap-plugins.js --bundle --format=esm --minify --outfile=public/js/native/cap-plugins.bundle.js",
     "cap:sync": "npm run native:bundle && npx cap sync",

@@ -92,7 +92,14 @@ const BADGE_FONTS = Object.freeze([
   },
 ]);
 
-const SYMBOL_CHARS = new Set(['★', '♥', '⚡']);
+const SYMBOL_MAP = Object.freeze({
+  '★': '★',
+  '♥': '♥',
+  '\u2764': '♥', // ❤ Heavy Black Heart -> crisp vector heart
+  '⚡': '⚡',
+});
+
+const VARIATION_SELECTOR_16 = '\uFE0F';
 
 function getOrderedFrames() {
   const map = new Map(FRAMES.map((f) => [f.id, f]));
@@ -180,19 +187,28 @@ function drawVectorSymbol(cctx, ch, cx, cy, size) {
 
 /**
  * Split a line into text runs and pure-B&W vector symbol tokens.
+ * Maps ❤ (\u2764) to ♥ and skips Variation Selector-16 (\uFE0F) after symbols.
  */
 function tokenizeLine(line) {
   const tokens = [];
   let buf = '';
+  let prevWasSymbol = false;
   for (const ch of line) {
-    if (SYMBOL_CHARS.has(ch)) {
+    if (ch === VARIATION_SELECTOR_16 && prevWasSymbol) {
+      prevWasSymbol = false;
+      continue;
+    }
+    const mapped = SYMBOL_MAP[ch];
+    if (mapped) {
       if (buf) {
         tokens.push({ type: 'text', value: buf });
         buf = '';
       }
-      tokens.push({ type: 'symbol', value: ch });
+      tokens.push({ type: 'symbol', value: mapped });
+      prevWasSymbol = true;
     } else {
       buf += ch;
+      prevWasSymbol = false;
     }
   }
   if (buf) tokens.push({ type: 'text', value: buf });
@@ -344,6 +360,8 @@ export function createBadgesMode(ctx) {
   let mounted = false;
   let inputFocused = false;
   let blurTimerId = 0;
+  let interactingWithPresets = false;
+  let presetInteractResetTimer = 0;
   let stickerLoadId = 0;
   let savedScrollTop = 0;
   let activeSheet = null; // 'frame' | 'font' | null
@@ -791,8 +809,25 @@ export function createBadgesMode(ctx) {
 
   // --- Preset Insertion at Caret (Preserves Focus & Keyboard!) ---
 
+  function beginPresetInteraction() {
+    interactingWithPresets = true;
+    clearTimeout(blurTimerId);
+    clearTimeout(presetInteractResetTimer);
+  }
+
+  function scheduleEndPresetInteraction() {
+    clearTimeout(presetInteractResetTimer);
+    presetInteractResetTimer = setTimeout(() => {
+      interactingWithPresets = false;
+    }, 300);
+  }
+
   function insertPresetAtCaret(preset) {
     if (!inputEl) return;
+
+    clearTimeout(blurTimerId);
+    clearTimeout(presetInteractResetTimer);
+    interactingWithPresets = false;
 
     const current = inputEl.value;
     const start = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : current.length;
@@ -813,6 +848,7 @@ export function createBadgesMode(ctx) {
 
     inputEl.value = nextFull;
     text = nextFull;
+    inputFocused = true;
 
     try {
       inputEl.focus({ preventScroll: true });
@@ -917,6 +953,9 @@ export function createBadgesMode(ctx) {
       railEl.addEventListener('mousedown', (e) => {
         if (e.target === railEl) e.preventDefault();
       });
+      railEl.addEventListener('scroll', () => {
+        clearTimeout(blurTimerId);
+      }, { passive: true });
 
       for (const preset of KID_PRESETS) {
         const btn = document.createElement('button');
@@ -930,6 +969,7 @@ export function createBadgesMode(ctx) {
 
         // Prevent desktop focus blur without blocking native touch rail scrolling
         btn.addEventListener('pointerdown', (e) => {
+          beginPresetInteraction();
           if (e.pointerType !== 'touch') e.preventDefault();
         });
         btn.addEventListener('mousedown', (e) => {
@@ -955,6 +995,8 @@ export function createBadgesMode(ctx) {
       doneBtn.addEventListener('click', () => {
         playPop();
         clearTimeout(blurTimerId);
+        clearTimeout(presetInteractResetTimer);
+        interactingWithPresets = false;
         inputFocused = false;
         setKeyboardMode(false);
         inputEl?.blur();
@@ -1041,12 +1083,24 @@ export function createBadgesMode(ctx) {
       }, 120);
     });
 
-    inputEl.addEventListener('blur', () => {
+    inputEl.addEventListener('blur', (e) => {
       clearTimeout(blurTimerId);
+      const nextTarget = e.relatedTarget;
+      // Do not exit typing mode while user is touching/scrolling presets or focus moved into row2El
+      if (
+        interactingWithPresets ||
+        (nextTarget &&
+          row2El?.contains(nextTarget) &&
+          !nextTarget.closest?.('[data-action="badge-done"]'))
+      ) {
+        return;
+      }
       // Short delay lets preset chip taps register cleanly before restoring idle Row 2
       blurTimerId = setTimeout(() => {
         if (!mounted) return;
         if (document.activeElement === inputEl) return;
+        if (interactingWithPresets) return;
+        if (row2El && row2El.contains(document.activeElement)) return;
         inputFocused = false;
         setKeyboardMode(false);
         renderRow2();
@@ -1065,6 +1119,8 @@ export function createBadgesMode(ctx) {
       if (e.key === 'Enter') {
         e.preventDefault();
         clearTimeout(blurTimerId);
+        clearTimeout(presetInteractResetTimer);
+        interactingWithPresets = false;
         inputFocused = false;
         setKeyboardMode(false);
         inputEl.blur();
@@ -1076,6 +1132,35 @@ export function createBadgesMode(ctx) {
 
     // Row 2: Idle [Frame, Font, Sticker | PRINT] <-> Typing [Preset Rail | Done]
     row2El = document.createElement('div');
+
+    const onRow2InteractStart = (e) => {
+      if (renderedRow2Mode !== 'typing') return;
+      if (e.target?.closest?.('[data-action="badge-done"]')) return;
+      beginPresetInteraction();
+    };
+    const onRow2InteractEnd = () => {
+      if (!interactingWithPresets) return;
+      scheduleEndPresetInteraction();
+    };
+    row2El.addEventListener('pointerdown', onRow2InteractStart);
+    row2El.addEventListener('touchstart', onRow2InteractStart, { passive: true });
+    row2El.addEventListener('pointerup', onRow2InteractEnd);
+    row2El.addEventListener('pointercancel', onRow2InteractEnd);
+    row2El.addEventListener('touchend', onRow2InteractEnd, { passive: true });
+    row2El.addEventListener('touchcancel', onRow2InteractEnd, { passive: true });
+    row2El.addEventListener('focusout', () => {
+      if (renderedRow2Mode !== 'typing') return;
+      clearTimeout(blurTimerId);
+      blurTimerId = setTimeout(() => {
+        if (!mounted || renderedRow2Mode !== 'typing') return;
+        if (interactingWithPresets) return;
+        if (document.activeElement === inputEl) return;
+        if (row2El && row2El.contains(document.activeElement)) return;
+        inputFocused = false;
+        setKeyboardMode(false);
+        renderRow2();
+      }, 200);
+    });
 
     trayEl.append(row1El, row2El);
     renderRow2();
@@ -1124,9 +1209,11 @@ export function createBadgesMode(ctx) {
   function mount() {
     mounted = true;
     inputFocused = false;
+    interactingWithPresets = false;
     activeSheet = null;
     renderedRow2Mode = null;
     clearTimeout(blurTimerId);
+    clearTimeout(presetInteractResetTimer);
 
     setTrayState?.('two');
     setPrintHero?.(true);
@@ -1157,8 +1244,10 @@ export function createBadgesMode(ctx) {
   function unmount() {
     mounted = false;
     inputFocused = false;
+    interactingWithPresets = false;
     renderedRow2Mode = null;
     clearTimeout(blurTimerId);
+    clearTimeout(presetInteractResetTimer);
     setKeyboardMode(false);
     document.fonts?.removeEventListener?.('loadingdone', handleFontsLoadingDone);
 
@@ -1180,6 +1269,24 @@ export function createBadgesMode(ctx) {
 
   function isEmpty() {
     return text.trim().length === 0 || hasOverflow;
+  }
+
+  function getDisabledPrintReason() {
+    return hasOverflow ? 'Too many letters — make it shorter!' : null;
+  }
+
+  function handleBack() {
+    if (inputFocused) {
+      clearTimeout(blurTimerId);
+      clearTimeout(presetInteractResetTimer);
+      interactingWithPresets = false;
+      inputFocused = false;
+      setKeyboardMode(false);
+      inputEl?.blur();
+      renderRow2();
+      return true;
+    }
+    return false;
   }
 
   function getExport() {
@@ -1215,6 +1322,8 @@ export function createBadgesMode(ctx) {
     mount,
     unmount,
     isEmpty,
+    getDisabledPrintReason,
+    handleBack,
     getExport,
     onSettingsChanged,
   };

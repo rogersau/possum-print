@@ -253,6 +253,7 @@ export function ditherPixels(rgba, width, height, options = {}) {
     brightness = 0,
     contrast = 0,
     threshold = 140,
+    out: providedOut = null,
   } = options;
 
   const lum = rgbaToLuminance(rgba, width, height, brightness, contrast);
@@ -277,7 +278,11 @@ export function ditherPixels(rgba, width, height, options = {}) {
       break;
   }
 
-  const out = new Uint8ClampedArray(width * height * 4);
+  const expectedLen = width * height * 4;
+  const out =
+    providedOut && providedOut.length === expectedLen
+      ? providedOut
+      : new Uint8ClampedArray(expectedLen);
   for (let i = 0; i < bits.length; i++) {
     const v = bits[i] ? 0 : 255;
     const idx = i * 4;
@@ -293,17 +298,24 @@ export function ditherPixels(rgba, width, height, options = {}) {
  * Apply fun photo-booth lens twists (horizontal mirror and/or playful "Big Head" center bulge).
  *
  * @param {HTMLCanvasElement|HTMLVideoElement|HTMLImageElement} sourceCanvas
- * @param {{ mirror?: boolean, bigHead?: boolean }} [options]
+ * @param {{ mirror?: boolean, bigHead?: boolean, scratchCanvas?: HTMLCanvasElement|null }} [options]
  * @returns {HTMLCanvasElement}
  */
-export function applyLensTwist(sourceCanvas, { mirror = false, bigHead = false } = {}) {
+export function applyLensTwist(
+  sourceCanvas,
+  { mirror = false, bigHead = false, scratchCanvas = null } = {}
+) {
   const w = Math.max(1, Math.round(sourceCanvas.width || sourceCanvas.videoWidth || 384));
   const h = Math.max(1, Math.round(sourceCanvas.height || sourceCanvas.videoHeight || 384));
 
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = w;
-  outCanvas.height = h;
-  const ctx = outCanvas.getContext('2d');
+  const outCanvas = scratchCanvas || document.createElement('canvas');
+  if (outCanvas.width !== w) outCanvas.width = w;
+  if (outCanvas.height !== h) outCanvas.height = h;
+  const ctx = outCanvas.getContext('2d', { willReadFrequently: true });
+
+  if (scratchCanvas) {
+    ctx.clearRect(0, 0, w, h);
+  }
 
   ctx.save();
   if (mirror) {
@@ -319,7 +331,19 @@ export function applyLensTwist(sourceCanvas, { mirror = false, bigHead = false }
 
   const srcImage = ctx.getImageData(0, 0, w, h);
   const src = srcImage.data;
-  const dstImage = ctx.createImageData(w, h);
+  let dstImage;
+  if (scratchCanvas) {
+    if (
+      !scratchCanvas._twistImageData ||
+      scratchCanvas._twistImageData.width !== w ||
+      scratchCanvas._twistImageData.height !== h
+    ) {
+      scratchCanvas._twistImageData = ctx.createImageData(w, h);
+    }
+    dstImage = scratchCanvas._twistImageData;
+  } else {
+    dstImage = ctx.createImageData(w, h);
+  }
   const dst = dstImage.data;
   dst.set(src);
 
@@ -391,6 +415,8 @@ export function applyLensTwist(sourceCanvas, { mirror = false, bigHead = false }
  * @param {number} [options.brightness=0]
  * @param {number} [options.contrast=0]
  * @param {number} [options.threshold=140]
+ * @param {HTMLCanvasElement|null} [options.scratchCanvas=null]
+ * @param {ImageData|null} [options.outImageData=null]
  * @returns {ImageData}
  */
 export function ditherToImageData(sourceCanvas, options = {}) {
@@ -401,6 +427,8 @@ export function ditherToImageData(sourceCanvas, options = {}) {
     brightness = 0,
     contrast = 0,
     threshold = 140,
+    scratchCanvas = null,
+    outImageData = null,
   } = options;
 
   const srcW = Math.max(1, sourceCanvas.width || sourceCanvas.videoWidth || targetWidth);
@@ -429,9 +457,9 @@ export function ditherToImageData(sourceCanvas, options = {}) {
     drawX = Math.floor((w - drawW) / 2);
   }
 
-  const workCanvas = document.createElement('canvas');
-  workCanvas.width = w;
-  workCanvas.height = h;
+  const workCanvas = scratchCanvas || document.createElement('canvas');
+  if (workCanvas.width !== w) workCanvas.width = w;
+  if (workCanvas.height !== h) workCanvas.height = h;
   const ctx = workCanvas.getContext('2d', { willReadFrequently: true });
 
   // Composite onto opaque white so transparent PNG/SVG pixels print as white paper
@@ -443,16 +471,20 @@ export function ditherToImageData(sourceCanvas, options = {}) {
   ctx.drawImage(sourceCanvas, drawX, drawY, drawW, drawH);
 
   const srcData = ctx.getImageData(0, 0, w, h);
-  const outRgba = ditherPixels(srcData.data, w, h, {
+  const targetImageData =
+    outImageData && outImageData.width === w && outImageData.height === h
+      ? outImageData
+      : srcData;
+
+  ditherPixels(srcData.data, w, h, {
     mode,
     brightness,
     contrast,
     threshold,
+    out: targetImageData.data,
   });
 
-  const outImageData = ctx.createImageData(w, h);
-  outImageData.data.set(outRgba);
-  return outImageData;
+  return targetImageData;
 }
 
 /**

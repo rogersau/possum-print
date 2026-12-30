@@ -98,11 +98,6 @@ function toUint8Array(input) {
   return new Uint8Array(0);
 }
 
-function isMtuError(err) {
-  const msg = String(err?.message || err || '');
-  return /mtu|length|size|too\s+long|exceed|limit|payload|invalid\s+attribute/i.test(msg);
-}
-
 function isDisconnectError(err) {
   const msg = String(err?.message || err || '');
   return /disconnect|not\s+connected|gatt\s+server|device\s+not\s+found|connection\s+lost/i.test(msg);
@@ -130,6 +125,7 @@ export class NativeBLETransport {
     this._bleInitPromise = null;
     this._plugins = null;
     this._rawNotificationListeners = new Set();
+    this._pendingWaiters = new Set();
 
     this.printerInfo = this._emptyPrinterInfo();
   }
@@ -406,7 +402,12 @@ export class NativeBLETransport {
       }
     };
 
-    await this._connectWithTimeout(BleClient, deviceId, onDisconnectCb, timeoutMs);
+    try {
+      await this._connectWithTimeout(BleClient, deviceId, onDisconnectCb, timeoutMs);
+    } catch (err) {
+      this._connectionGeneration++;
+      throw err;
+    }
 
     // Brief settle delay before service discovery (helps Android GATT cache)
     await this.delay(150);
@@ -415,12 +416,14 @@ export class NativeBLETransport {
     try {
       services = await BleClient.getServices(deviceId);
     } catch (err) {
+      this._connectionGeneration++;
       await BleClient.disconnect(deviceId).catch(() => {});
       throw err;
     }
 
     const discovered = this._discoverCharacteristics(services);
     if (!discovered) {
+      this._connectionGeneration++;
       await BleClient.disconnect(deviceId).catch(() => {});
       throw new Error('No compatible Bluetooth printer service found');
     }
@@ -439,6 +442,21 @@ export class NativeBLETransport {
       !discovered.writeProps.writeWithoutResponse && discovered.writeProps.write
     );
     this._mtuFallbackChunkSize = null;
+
+    // Proactively check negotiated BLE MTU if the native plugin exposes getMtu()
+    if (typeof BleClient.getMtu === 'function') {
+      try {
+        const mtu = await BleClient.getMtu(this.deviceId);
+        if (Number.isFinite(mtu) && mtu > 3 && mtu - 3 < BLE.CHUNK_SIZE) {
+          this._mtuFallbackChunkSize = Math.max(MTU_FALLBACK_CHUNK_SIZE, mtu - 3);
+          console.log(
+            `Native BLE MTU is ${mtu}; setting proactive chunk size to ${this._mtuFallbackChunkSize}B`
+          );
+        }
+      } catch (err) {
+        console.log('Native BLE getMtu unavailable:', err?.message || err);
+      }
+    }
 
     if (discovered.notifyCharUuid) {
       try {
@@ -463,6 +481,17 @@ export class NativeBLETransport {
     console.log('Connected via Native BLE to', this.deviceName, 'service', this.serviceUuid);
   }
 
+  _cancelPendingWaiters() {
+    for (const cancel of Array.from(this._pendingWaiters)) {
+      try {
+        cancel();
+      } catch {
+        // Ignore waiter cleanup errors
+      }
+    }
+    this._pendingWaiters.clear();
+  }
+
   _resetConnectionState() {
     this.connected = false;
     this.deviceId = null;
@@ -474,6 +503,7 @@ export class NativeBLETransport {
     this.notifyChar = null;
     this._useWriteWithResponse = false;
     this._mtuFallbackChunkSize = null;
+    this._cancelPendingWaiters();
   }
 
   /**
@@ -545,11 +575,12 @@ export class NativeBLETransport {
         dataView
       );
     } catch (err) {
-      // Let the caller chunk down to 20 bytes before switching write modes if this is an MTU error
-      if (packetBytes.length > MTU_FALLBACK_CHUNK_SIZE && isMtuError(err)) {
+      if (isDisconnectError(err)) {
         throw err;
       }
-      if (isDisconnectError(err)) {
+      // Always try falling back to 20B sub-chunks with writeWithoutResponse FIRST
+      // before switching to write-with-response on large packets.
+      if (packetBytes.length > MTU_FALLBACK_CHUNK_SIZE) {
         throw err;
       }
       console.warn('Native writeWithoutResponse failed, trying write:', err?.message || err);
@@ -591,11 +622,10 @@ export class NativeBLETransport {
       if (
         bytes.length > MTU_FALLBACK_CHUNK_SIZE &&
         this.isConnected() &&
-        !isDisconnectError(err) &&
-        (isMtuError(err) || /write/i.test(String(err?.message || err)))
+        !isDisconnectError(err)
       ) {
         console.warn(
-          `Native BLE write of ${bytes.length}B hit MTU/size limit; falling back to ${MTU_FALLBACK_CHUNK_SIZE}B chunks:`,
+          `Native BLE write of ${bytes.length}B failed; falling back to ${MTU_FALLBACK_CHUNK_SIZE}B chunks:`,
           err?.message || err
         );
         this._mtuFallbackChunkSize = MTU_FALLBACK_CHUNK_SIZE;
@@ -642,25 +672,48 @@ export class NativeBLETransport {
    * @returns {Promise<DataView|null>}
    */
   async waitForResponse(timeout = 500) {
-    if (!this.notifyChar) {
-      await this.delay(timeout);
+    if (!this.isConnected()) {
       return null;
     }
 
+    if (!this.notifyChar) {
+      return new Promise((resolve) => {
+        let settled = false;
+        let timerId = null;
+        const cancel = () => {
+          if (settled) return;
+          settled = true;
+          if (timerId !== null) clearTimeout(timerId);
+          this._pendingWaiters.delete(cancel);
+          resolve(null);
+        };
+        timerId = setTimeout(cancel, timeout);
+        this._pendingWaiters.add(cancel);
+      });
+    }
+
     return new Promise((resolve) => {
+      let settled = false;
       let timerId = null;
-      const listener = (bytes) => {
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
         if (timerId !== null) clearTimeout(timerId);
         this._rawNotificationListeners.delete(listener);
-        const copy = new Uint8Array(bytes);
-        resolve(new DataView(copy.buffer, copy.byteOffset, copy.byteLength));
+        this._pendingWaiters.delete(cancel);
+        resolve(result);
       };
 
-      timerId = setTimeout(() => {
-        this._rawNotificationListeners.delete(listener);
-        resolve(null);
-      }, timeout);
+      const cancel = () => finish(null);
 
+      const listener = (bytes) => {
+        const copy = new Uint8Array(bytes);
+        finish(new DataView(copy.buffer, copy.byteOffset, copy.byteLength));
+      };
+
+      timerId = setTimeout(() => finish(null), timeout);
+      this._pendingWaiters.add(cancel);
       this._rawNotificationListeners.add(listener);
     });
   }
@@ -672,20 +725,42 @@ export class NativeBLETransport {
    * @returns {Promise<'complete'|'cancelled'|'timeout'>}
    */
   async waitForPrintComplete(timeout = 30000) {
+    if (!this.isConnected()) {
+      return 'cancelled';
+    }
+
     if (!this.notifyChar) {
-      await this.delay(timeout);
-      return 'timeout';
+      return new Promise((resolve) => {
+        let settled = false;
+        let timerId = null;
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          if (timerId !== null) clearTimeout(timerId);
+          this._pendingWaiters.delete(cancel);
+          resolve(result);
+        };
+        const cancel = () => finish('cancelled');
+        timerId = setTimeout(() => finish('timeout'), timeout);
+        this._pendingWaiters.add(cancel);
+      });
     }
 
     return new Promise((resolve) => {
       let buffer = [];
+      let settled = false;
       let timerId = null;
 
       const finish = (result) => {
+        if (settled) return;
+        settled = true;
         if (timerId !== null) clearTimeout(timerId);
         this._rawNotificationListeners.delete(listener);
+        this._pendingWaiters.delete(cancel);
         resolve(result);
       };
+
+      const cancel = () => finish('cancelled');
 
       const listener = (bytes) => {
         for (let k = 0; k < bytes.length; k++) {
@@ -709,6 +784,7 @@ export class NativeBLETransport {
       };
 
       timerId = setTimeout(() => finish('timeout'), timeout);
+      this._pendingWaiters.add(cancel);
       this._rawNotificationListeners.add(listener);
     });
   }
@@ -814,7 +890,8 @@ export class NativeBLETransport {
         else if (rawVal === 0xa3) value = 3;
         else if (rawVal === 0xa2) value = 5;
         else if (rawVal === 0xa1) value = 10;
-        else value = rawVal;
+        else if (rawVal <= 100) value = rawVal;
+        else return;
         field = 'battery';
         this.printerInfo.battery = value;
         break;
@@ -945,7 +1022,7 @@ export class NativeBLETransport {
   /**
    * Query battery, paper, firmware, serial, and cover status.
    */
-  async queryAll() {
+  async queryAll({ shouldCancel = null } = {}) {
     if (!this.isConnected()) {
       throw new Error('Not connected');
     }
@@ -956,8 +1033,14 @@ export class NativeBLETransport {
 
     const queries = ['battery', 'paper', 'firmware', 'serial', 'cover'];
     for (const q of queries) {
+      if (typeof shouldCancel === 'function' && shouldCancel()) {
+        return;
+      }
       try {
         await this.query(q);
+        if (typeof shouldCancel === 'function' && shouldCancel()) {
+          return;
+        }
         await this.delay(100);
       } catch (err) {
         console.warn(`Native BLE query ${q} failed:`, err?.message || err);

@@ -4,7 +4,7 @@
  * and printer protocol files so the studio works 100% offline after first load.
  */
 
-const CACHE_VERSION = 'possum-print-v7';
+const CACHE_VERSION = 'possum-print-v8';
 
 const PRECACHE_ASSETS = [
   './',
@@ -80,43 +80,73 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/sw.js')) return;
 
   // Navigation requests: serve cached index.html offline, refresh in background
   if (request.mode === 'navigate') {
-    event.respondWith(
-      caches.match('./index.html').then((cached) => {
-        const networkFetch = fetch(request)
-          .then((response) => {
-            if (response && response.ok) {
-              const copy = response.clone();
-              caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy));
-            }
-            return response;
-          })
-          .catch(() => cached);
-        return cached || networkFetch;
+    const cachedPromise = caches.match('./index.html');
+    const networkFetch = fetch(request)
+      .then((response) => {
+        if (response && response.ok) {
+          const copy = response.clone();
+          return caches
+            .open(CACHE_VERSION)
+            .then((cache) => cache.put('./index.html', copy))
+            .catch(() => {})
+            .then(() => response);
+        }
+        return response;
       })
+      .catch(() => null);
+
+    event.waitUntil(networkFetch);
+    event.respondWith(
+      cachedPromise.then(
+        (cached) =>
+          cached ||
+          networkFetch.then(
+            (response) =>
+              response ||
+              new Response('Offline', {
+                status: 503,
+                statusText: 'Offline',
+                headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+              })
+          )
+      )
     );
     return;
   }
 
   // Static assets: cache-first, falling back to network and updating cache
   event.respondWith(
-    caches.match(request).then((cached) => {
+    caches.match(request, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.ok && response.type === 'basic') {
-          const copy = response.clone();
-          caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+      return fetch(request)
+        .then((response) => {
+          if (response && response.ok && response.type === 'basic') {
+            const copy = response.clone();
+            return caches
+              .open(CACHE_VERSION)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {})
+              .then(() => response);
+          }
+          return response;
+        })
+        .catch(() => new Response('Offline', { status: 503, statusText: 'Offline' }));
     })
   );
 });

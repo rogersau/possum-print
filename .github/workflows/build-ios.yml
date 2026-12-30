@@ -32,6 +32,9 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Run tests
+        run: npm test
+
       - name: Bundle native plugins & sync Capacitor iOS
         run: npm run native:bundle && npx cap sync ios
 

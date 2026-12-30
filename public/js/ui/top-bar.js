@@ -32,6 +32,13 @@ function hasPrinterWarning(status) {
   return Boolean(status.connected && (isPaperEmpty(status) || isCoverOpen(status)));
 }
 
+function clampBattery(battery) {
+  if (battery === null || battery === undefined || !Number.isFinite(Number(battery))) {
+    return null;
+  }
+  return Math.max(0, Math.min(100, Math.round(Number(battery))));
+}
+
 function isUserCancelledError(err) {
   if (!err) return false;
   return (
@@ -48,7 +55,7 @@ function isUserCancelledError(err) {
  * @param {() => void} [options.onOpenBox]
  * @param {() => void} [options.onOpenParentGate]
  * @param {(message: string) => void} [options.onToast]
- * @returns {{ update: () => void, destroy: () => void }}
+ * @returns {{ update: () => void, handleBack: () => boolean, destroy: () => void }}
  */
 export function createTopBar({
   container,
@@ -194,12 +201,28 @@ export function createTopBar({
     }
   }
 
+  // --- Render signature cache (prevents DOM thrashing / wiping open popover mid-click) ---
+  let lastPrinterSig = '';
+  let lastPopoverSig = '';
+  let lastTicketsSig = '';
+  let lastMuteSig = '';
+
   // --- Popover helpers ---
   function closePopover() {
     if (!popover.hidden) {
       popover.hidden = true;
+      lastPopoverSig = '';
       printerBtn.setAttribute('aria-expanded', 'false');
     }
+  }
+
+  function handleBack() {
+    if (!popover.hidden) {
+      closePopover();
+      printerBtn.focus();
+      return true;
+    }
+    return false;
   }
 
   function renderPopover(status) {
@@ -211,11 +234,16 @@ export function createTopBar({
 
     const coverOpen = isCoverOpen(status);
     const paperEmpty = isPaperEmpty(status);
-    const hasBattery =
-      status.battery !== null &&
-      status.battery !== undefined &&
-      Number.isFinite(Number(status.battery));
-    const batteryText = hasBattery ? `${Math.round(Number(status.battery))}%` : 'Unknown';
+    const battery = clampBattery(status.battery);
+    const printing = Boolean(status.printing);
+
+    const popoverSig = `${coverOpen ? 1 : 0}:${paperEmpty ? 1 : 0}:${battery ?? 'unknown'}:${printing ? 1 : 0}`;
+    if (popoverSig === lastPopoverSig) {
+      return;
+    }
+    lastPopoverSig = popoverSig;
+
+    const batteryText = battery !== null ? `${battery}%` : 'Unknown';
 
     let headline = 'Printer Ready!';
     let subtext = `Battery: ${batteryText}`;
@@ -270,23 +298,30 @@ export function createTopBar({
     recheckBtn.type = 'button';
     recheckBtn.className = 'btn btn--tool';
     recheckBtn.dataset.action = 'recheck-printer';
+    recheckBtn.disabled = printing;
     recheckBtn.innerHTML = `<span class="btn__face">${icon('refresh', 20)}<span class="btn__label">Recheck</span></span>`;
     recheckBtn.addEventListener('click', async () => {
       playPop();
+      if (printerController.getStatus().printing) {
+        onToast?.('Wait for printing to finish before rechecking.');
+        return;
+      }
       recheckBtn.disabled = true;
       try {
         if (printerController.isConnected()) {
-          await printerController.transport.queryAll();
-          if (printerController.isConnected() && printerController.transport.notifyChar) {
-            await printerController.transport.delay(100);
-            await printerController.transport.query('cover');
+          const ok = await printerController.refreshStatus();
+          if (ok) {
+            onToast?.('Checked printer status!');
+          } else if (printerController.getStatus().printing) {
+            onToast?.('Wait for printing to finish before rechecking.');
+          } else {
+            onToast?.('Could not check printer status right now.');
           }
-          onToast?.('Checked printer status!');
         }
       } catch {
         onToast?.('Could not check printer status right now.');
       } finally {
-        recheckBtn.disabled = false;
+        recheckBtn.disabled = Boolean(printerController.getStatus().printing);
         update();
       }
     });
@@ -328,6 +363,31 @@ export function createTopBar({
 
   // --- Update UI from live printer & guardrail state ---
   function updatePrinterButton(status) {
+    const coverOpen = isCoverOpen(status);
+    const battery = clampBattery(status.battery);
+    const warning = hasPrinterWarning(status);
+
+    const printerSig = !status.available
+      ? 'demo'
+      : status.connecting
+        ? 'connecting'
+        : warning
+          ? `warning:${coverOpen ? 'lid' : 'paper'}`
+          : status.connected
+            ? `connected:${battery ?? 'unknown'}`
+            : 'disconnected';
+
+    if (printerSig === lastPrinterSig) {
+      if (status.connected) {
+        printerBtn.setAttribute('aria-expanded', String(!popover.hidden));
+        renderPopover(status);
+      } else {
+        closePopover();
+      }
+      return;
+    }
+    lastPrinterSig = printerSig;
+
     if (!status.available) {
       printerBtn.dataset.state = 'demo';
       printerBtn.disabled = false;
@@ -351,8 +411,7 @@ export function createTopBar({
       return;
     }
 
-    if (hasPrinterWarning(status)) {
-      const coverOpen = isCoverOpen(status);
+    if (warning) {
       printerBtn.dataset.state = 'warning';
       printerBtn.disabled = false;
       printerBtn.removeAttribute('aria-busy');
@@ -367,10 +426,7 @@ export function createTopBar({
     }
 
     if (status.connected) {
-      const pctLabel =
-        status.battery !== null && status.battery !== undefined && Number.isFinite(Number(status.battery))
-          ? `${Math.round(Number(status.battery))}%`
-          : 'unknown';
+      const pctLabel = battery !== null ? `${battery}%` : 'unknown';
       printerBtn.dataset.state = 'connected';
       printerBtn.disabled = false;
       printerBtn.removeAttribute('aria-busy');
@@ -397,6 +453,12 @@ export function createTopBar({
 
   function updateTickets() {
     const daily = getDailyState();
+    const remaining = Math.max(0, Math.floor(daily.remaining));
+    const ticketsSig = daily.limit === 0 ? 'unlimited' : `limited:${remaining}`;
+    if (ticketsSig === lastTicketsSig) {
+      return;
+    }
+    lastTicketsSig = ticketsSig;
 
     if (daily.limit === 0) {
       ticketsEl.hidden = true;
@@ -410,7 +472,6 @@ export function createTopBar({
     row.classList.remove('topbar__row--unlimited');
     ticketsEl.hidden = false;
 
-    const remaining = Math.max(0, Math.floor(daily.remaining));
     const unit = remaining === 1 ? 'print' : 'prints';
     ticketsEl.setAttribute('aria-label', `${remaining} ${unit} left`);
 
@@ -432,6 +493,11 @@ export function createTopBar({
     const settings = getSettings();
     const muted = !settings.soundEnabled;
     setSoundEnabled(!muted);
+    const muteSig = muted ? 'muted' : 'unmuted';
+    if (muteSig === lastMuteSig) {
+      return;
+    }
+    lastMuteSig = muteSig;
     muteBtn.setAttribute('aria-pressed', String(muted));
     muteBtn.setAttribute('aria-label', muted ? 'Sound muted — tap to turn on' : 'Sound on — tap to mute');
     muteFace.innerHTML = icon(muted ? 'sound-off' : 'sound-on', 24);
@@ -719,6 +785,7 @@ export function createTopBar({
 
   return {
     update,
+    handleBack,
     destroy() {
       cancelHold();
       clearTimeout(suppressTimerId);
