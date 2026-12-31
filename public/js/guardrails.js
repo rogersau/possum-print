@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
     activities: true,
   }),
   soundEnabled: true,
+  savePhotosToCameraRoll: true,
 });
 
 // Safe in-memory fallback when localStorage is unavailable (e.g. Node tests or restricted contexts)
@@ -106,6 +107,10 @@ function sanitizeSettings(raw) {
       typeof src.soundEnabled === 'boolean'
         ? src.soundEnabled
         : DEFAULT_SETTINGS.soundEnabled,
+    savePhotosToCameraRoll:
+      typeof src.savePhotosToCameraRoll === 'boolean'
+        ? src.savePhotosToCameraRoll
+        : DEFAULT_SETTINGS.savePhotosToCameraRoll,
   };
 }
 

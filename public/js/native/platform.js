@@ -6,7 +6,10 @@
  * - All helpers degrade cleanly to safe no-ops or `{ handled: false }` on web.
  */
 
+import { BRAND } from '../brand.js';
+
 let pluginsPromise = null;
+let cachedCameraRollPlugin = null;
 let lastHapticNotifyKey = '';
 let lastHapticNotifyAt = 0;
 
@@ -234,6 +237,99 @@ export async function saveOrSharePng(dataUrl, filename = 'possum-sticker.png') {
   } catch (err) {
     console.warn('Native saveOrSharePng failed, falling back to browser download:', err?.message || err);
     return { handled: false };
+  }
+}
+
+async function resolveCameraRollPlugin() {
+  if (!isNativeApp()) return null;
+  if (cachedCameraRollPlugin) return cachedCameraRollPlugin;
+
+  const cap = typeof window !== 'undefined' ? window.Capacitor : null;
+  if (cap?.Plugins?.CameraRoll && typeof cap.Plugins.CameraRoll.saveImage === 'function') {
+    cachedCameraRollPlugin = cap.Plugins.CameraRoll;
+    return cachedCameraRollPlugin;
+  }
+
+  const plugins = await loadNativePlugins();
+  if (plugins?.CameraRoll && typeof plugins.CameraRoll.saveImage === 'function') {
+    cachedCameraRollPlugin = plugins.CameraRoll;
+    return cachedCameraRollPlugin;
+  }
+
+  if (typeof cap?.registerPlugin === 'function') {
+    const registered = cap.registerPlugin('CameraRoll');
+    if (registered && typeof registered.saveImage === 'function') {
+      cachedCameraRollPlugin = registered;
+      return cachedCameraRollPlugin;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Save a PNG or JPEG data URL directly to the native device Camera Roll / Photos library
+ * via the local `CameraRoll` Capacitor plugin (MediaStore on Android, PHPhotoLibrary on iOS).
+ * Safe no-op returning `{ saved: false, reason: 'web' }` on web browsers.
+ *
+ * @param {string} dataUrl
+ * @param {{ filename?: string, album?: string }} [options]
+ * @returns {Promise<{ saved: boolean, method?: 'camera-roll', uri?: string, reason?: string }>}
+ */
+export async function saveImageToCameraRoll(dataUrl, { filename, album = BRAND.name } = {}) {
+  if (!isNativeApp()) {
+    return { saved: false, reason: 'web' };
+  }
+
+  if (typeof dataUrl !== 'string' || !dataUrl) {
+    return { saved: false, reason: 'invalid-data' };
+  }
+
+  const match = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg));base64,(.+)$/i);
+  if (!match) {
+    return { saved: false, reason: 'invalid-format' };
+  }
+
+  const rawMime = match[1].toLowerCase();
+  const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const base64Data = match[2].trim();
+  if (!base64Data) {
+    return { saved: false, reason: 'empty-data' };
+  }
+
+  const defaultExt = mimeType === 'image/jpeg' ? '.jpg' : '.png';
+  const cleanedName = String(filename || `possum-photo${defaultExt}`)
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const lower = cleanedName.toLowerCase();
+  const safeName =
+    lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg')
+      ? cleanedName
+      : `${cleanedName || 'possum-photo'}${defaultExt}`;
+
+  try {
+    const plugin = await resolveCameraRollPlugin();
+    if (!plugin) {
+      return { saved: false, reason: 'unavailable' };
+    }
+
+    const result = await plugin.saveImage({
+      data: base64Data,
+      mimeType,
+      filename: safeName,
+      album: String(album || BRAND.name),
+    });
+
+    return {
+      saved: Boolean(result?.saved !== false),
+      method: 'camera-roll',
+      ...(result?.uri ? { uri: result.uri } : {}),
+    };
+  } catch (err) {
+    const msg = String(err?.message || err || '');
+    console.warn('Native saveImageToCameraRoll failed:', msg);
+    const reason = /denied|permission/i.test(msg) ? 'permission-denied' : 'error';
+    return { saved: false, reason };
   }
 }
 

@@ -14,7 +14,8 @@
  *   (`setTrayState('one')`, `setPrintHero(true)`) with Retake / Replace + Effects + PRINT.
  */
 
-import { storageKey } from '../brand.js';
+import { BRAND, storageKey } from '../brand.js';
+import { isNativeApp, saveImageToCameraRoll } from '../native/platform.js';
 import { getFrameById, drawFrameOnCanvas } from '../content/frames.js';
 import { applyLensTwist, ditherToImageData } from '../imaging/dither.js';
 import { T02_WIDTH_PX, mmToPx } from '../imaging/raster.js';
@@ -44,6 +45,9 @@ const LIVE_FRAME_INTERVAL_MS = 60; // ~16.6 fps keeps Android devices cool & res
 const COUNTDOWN_STEP_MS = 1000;
 const INTER_SHOT_PAUSE_MS = 500;
 const MAX_UPLOAD_EDGE_PX = 768;
+const MAX_CAMERA_CAPTURE_EDGE_PX = 1280;
+const REAL_STRIP_WIDTH_PX = 768;
+const REAL_STRIP_SEPARATOR_PX = 12;
 const TIMER_STORAGE_KEY = storageKey('camera_timer');
 
 function loadSavedTimerSeconds() {
@@ -202,10 +206,10 @@ function drawImportFitted(source, targetCanvas) {
  * Downscale a loaded image/video frame into a compact in-memory canvas
  * so captured or imported raw frames can be re-filtered cleanly without high RAM usage.
  */
-function snapshotRawSource(source) {
+function snapshotRawSource(source, maxEdge = MAX_UPLOAD_EDGE_PX) {
   const sw = source.videoWidth || source.naturalWidth || source.width || T02_WIDTH_PX;
   const sh = source.videoHeight || source.naturalHeight || source.height || T02_WIDTH_PX;
-  const scale = Math.min(1, MAX_UPLOAD_EDGE_PX / Math.max(sw, sh, 1));
+  const scale = Math.min(1, maxEdge / Math.max(sw, sh, 1));
   const w = Math.max(1, Math.round(sw * scale));
   const h = Math.max(1, Math.round(sh * scale));
 
@@ -259,6 +263,8 @@ export function createPhotoboothMode(ctx) {
   let rawShots = [];
   let sourceKind = 'none'; // 'none' | 'camera' | 'import'
   let completedStripCanvas = null;
+  let captureSessionSeq = 0;
+  let lastSavedPrintSignature = '';
 
   // Live session & async lifecycle state
   let mounted = false;
@@ -454,6 +460,139 @@ export function createPhotoboothMode(ctx) {
     return strip;
   }
 
+  function buildPrintCopySignature() {
+    const h = completedStripCanvas?.height || 0;
+    return `${captureSessionSeq}:${filterMode}:${woodcutBrightness}:${mirror}:${bigHead}:${borderId}:${h}`;
+  }
+
+  function buildCameraRollStamp() {
+    return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  }
+
+  /**
+   * Assemble a crisp full-color copy of the captured camera photo(s) for Camera Roll:
+   * - Single shot: full-resolution natural-aspect color photo (oriented as seen on screen)
+   * - Multi-shot strip: stacked color strip matching the photo booth layout
+   */
+  function assembleRealColorCanvas() {
+    if (sourceKind !== 'camera' || rawShots.length === 0) return null;
+
+    if (rawShots.length === 1) {
+      const entry = rawShots[0];
+      const src = entry.rawCanvas;
+      const out = document.createElement('canvas');
+      out.width = src.width;
+      out.height = src.height;
+      const octx = out.getContext('2d');
+      if (!octx) return null;
+
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(0, 0, out.width, out.height);
+      const effectiveMirror = entry.fromFrontCam ? !mirror : mirror;
+      octx.save();
+      if (effectiveMirror) {
+        octx.translate(out.width, 0);
+        octx.scale(-1, 1);
+      }
+      octx.drawImage(src, 0, 0, out.width, out.height);
+      octx.restore();
+      return out;
+    }
+
+    const count = rawShots.length;
+    const { shotH } = getStripMetrics(count);
+    const shotAspect = shotH / T02_WIDTH_PX;
+    const cellW = REAL_STRIP_WIDTH_PX;
+    const cellH = Math.max(200, Math.round(cellW * shotAspect));
+    const sep = REAL_STRIP_SEPARATOR_PX;
+    const totalH = cellH * count + Math.max(0, count - 1) * sep;
+
+    const out = document.createElement('canvas');
+    out.width = cellW;
+    out.height = totalH;
+    const octx = out.getContext('2d');
+    if (!octx) return null;
+
+    octx.fillStyle = '#ffffff';
+    octx.fillRect(0, 0, cellW, totalH);
+
+    const cellCanvas = document.createElement('canvas');
+    cellCanvas.width = cellW;
+    cellCanvas.height = cellH;
+
+    for (let i = 0; i < count; i++) {
+      const entry = rawShots[i];
+      drawCenterCropped(entry.rawCanvas, cellCanvas);
+      const effectiveMirror = entry.fromFrontCam ? !mirror : mirror;
+      const y = i * (cellH + sep);
+      octx.save();
+      if (effectiveMirror) {
+        octx.translate(cellW, y);
+        octx.scale(-1, 1);
+        octx.drawImage(cellCanvas, 0, 0, cellW, cellH);
+      } else {
+        octx.drawImage(cellCanvas, 0, y, cellW, cellH);
+      }
+      octx.restore();
+    }
+
+    return out;
+  }
+
+  async function autoSaveCapturedPhotosToCameraRoll(captureSeq, shotTotal) {
+    const settings = getSettings?.() || {};
+    if (settings.savePhotosToCameraRoll === false) return;
+    if (!isNativeApp()) return;
+    if (sourceKind !== 'camera' || !completedStripCanvas) return;
+
+    const realCanvas = assembleRealColorCanvas();
+    const printCanvas = completedStripCanvas;
+    if (!realCanvas || !printCanvas) return;
+
+    const stamp = buildCameraRollStamp();
+    const printSig = buildPrintCopySignature();
+    let realDataUrl = '';
+    let printDataUrl = '';
+
+    try {
+      realDataUrl = realCanvas.toDataURL('image/jpeg', 0.92);
+      printDataUrl = printCanvas.toDataURL('image/png');
+    } catch (err) {
+      console.warn('Could not serialize photo copies for Camera Roll:', err?.message || err);
+      return;
+    }
+
+    // Save sequentially so OS permission prompts fire once and photos appear in deterministic order
+    const realRes = await saveImageToCameraRoll(realDataUrl, {
+      filename: `${BRAND.slug}-photo-${stamp}-real.jpg`,
+      album: BRAND.name,
+    });
+
+    const printRes =
+      realRes?.reason === 'permission-denied'
+        ? { saved: false, reason: 'permission-denied' }
+        : await saveImageToCameraRoll(printDataUrl, {
+            filename: `${BRAND.slug}-photo-${stamp}-print.png`,
+            album: BRAND.name,
+          });
+
+    if (printRes?.saved) {
+      lastSavedPrintSignature = printSig;
+    }
+
+    if (!mounted || captureSeq !== captureSessionSeq) return;
+
+    if (realRes?.saved && printRes?.saved) {
+      onToast?.(
+        shotTotal > 1
+          ? `All ${shotTotal} shots saved to Camera Roll (color + print)!`
+          : 'Saved real photo + print copy to Camera Roll!'
+      );
+    } else if (realRes?.reason === 'permission-denied' || printRes?.reason === 'permission-denied') {
+      onToast?.('Photo ready! Allow Photos permission in settings to auto-save to Camera Roll.');
+    }
+  }
+
   function paintCompletedStrip() {
     const strip = assembleCompletedStrip();
     if (!strip) return;
@@ -571,8 +710,8 @@ export function createPhotoboothMode(ctx) {
     const constraints = {
       video: {
         facingMode: { ideal: facingMode },
-        width: { ideal: 640 },
-        height: { ideal: 640 },
+        width: { ideal: 1280 },
+        height: { ideal: 960 },
       },
       audio: false,
     };
@@ -700,7 +839,7 @@ export function createPhotoboothMode(ctx) {
     }
 
     const { shotH } = getStripMetrics(shotCount);
-    const rawSnapshot = snapshotRawSource(videoEl);
+    const rawSnapshot = snapshotRawSource(videoEl, MAX_CAMERA_CAPTURE_EDGE_PX);
     const fromFrontCam = facingMode === 'user';
     const ditheredShot = processShotToCanvas(rawSnapshot, shotH, fromFrontCam, true);
 
@@ -725,10 +864,20 @@ export function createPhotoboothMode(ctx) {
     countdownNumber = 0;
     sequenceThumbs = [];
     sourceKind = 'camera';
+    const currentSeq = ++captureSessionSeq;
+    lastSavedPrintSignature = '';
     stopCameraStream();
     paintCompletedStrip();
     renderAll();
-    onToast?.(shotCount > 1 ? `All ${shotCount} shots ready!` : 'Photo ready to print!');
+
+    const shouldAutoSave = isNativeApp() && getSettings?.().savePhotosToCameraRoll !== false;
+    if (shouldAutoSave) {
+      autoSaveCapturedPhotosToCameraRoll(currentSeq, shotCount).catch((err) => {
+        console.warn('Auto-save to Camera Roll failed:', err?.message || err);
+      });
+    } else {
+      onToast?.(shotCount > 1 ? `All ${shotCount} shots ready!` : 'Photo ready to print!');
+    }
   }
 
   function runNextShotCountdown(runId) {
@@ -1673,6 +1822,32 @@ export function createPhotoboothMode(ctx) {
     };
   }
 
+  function onPrinted(printedCanvas) {
+    if (!printedCanvas || sourceKind !== 'camera') return;
+    const settings = getSettings?.() || {};
+    if (settings.savePhotosToCameraRoll === false || !isNativeApp()) return;
+
+    const sig = buildPrintCopySignature();
+    if (sig === lastSavedPrintSignature) return;
+
+    try {
+      const dataUrl = printedCanvas.toDataURL('image/png');
+      const stamp = buildCameraRollStamp();
+      saveImageToCameraRoll(dataUrl, {
+        filename: `${BRAND.slug}-photo-${stamp}-printed.png`,
+        album: BRAND.name,
+      })
+        .then((res) => {
+          if (res?.saved) {
+            lastSavedPrintSignature = sig;
+          }
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore export errors cleanly
+    }
+  }
+
   function onSettingsChanged() {
     if (!mounted) return;
     refreshAfterOptionChange();
@@ -1685,6 +1860,7 @@ export function createPhotoboothMode(ctx) {
     isEmpty,
     handleBack,
     getExport,
+    onPrinted,
     onSettingsChanged,
   };
 }

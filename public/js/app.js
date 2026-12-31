@@ -278,6 +278,9 @@ const previewModal = createPreviewModal({
     stickerBox.refresh();
     topBar.update();
   },
+  onPrinted: (printedCanvas, meta) => {
+    activeMode?.onPrinted?.(printedCanvas, meta);
+  },
 });
 
 let activeModeId = 'doodle';

@@ -31,7 +31,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Possum Print uses your camera for Photo Booth mode so you can print black-and-white thermal photo stickers.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Possum Print can save your finished stickers to your photo library when you tap Save PNG.</string>
+	<string>Possum Print saves your Photo Booth photos and printable stickers to your photo library.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

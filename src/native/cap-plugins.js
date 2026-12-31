@@ -3,7 +3,9 @@
  * Bundled via esbuild into public/js/native/cap-plugins.bundle.js.
  * Only loaded dynamically when window.Capacitor?.isNativePlatform?.() is true.
  */
-export { Capacitor } from '@capacitor/core';
+export { Capacitor, registerPlugin } from '@capacitor/core';
+import { registerPlugin } from '@capacitor/core';
+export const CameraRoll = registerPlugin('CameraRoll');
 export { App } from '@capacitor/app';
 export { Filesystem, Directory } from '@capacitor/filesystem';
 export { Share } from '@capacitor/share';

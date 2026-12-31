@@ -199,7 +199,7 @@ if (fs.existsSync(iosPlistPath)) {
   let plist = fs.readFileSync(iosPlistPath, 'utf8');
   const bluetoothUsage = `${brand.name} connects to your Bluetooth thermal sticker printer to print your drawings, stickers, and photos.`;
   const cameraUsage = `${brand.name} uses your camera for Photo Booth mode so you can print black-and-white thermal photo stickers.`;
-  const photoAddUsage = `${brand.name} can save your finished stickers to your photo library when you tap Save PNG.`;
+  const photoAddUsage = `${brand.name} saves your Photo Booth photos and printable stickers to your photo library.`;
 
   plist = replacePlistString(plist, 'CFBundleDisplayName', brand.name);
   plist = replacePlistString(plist, 'NSBluetoothAlwaysUsageDescription', bluetoothUsage);

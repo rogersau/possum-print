@@ -824,6 +824,47 @@ export function createParentControls({
       g4.appendChild(row);
     }
 
+    // Photo Booth auto-save to Camera Roll toggle (default ON)
+    const camRollRow = document.createElement('div');
+    camRollRow.className = 'switch-row';
+    camRollRow.style.marginTop = '8px';
+    camRollRow.style.paddingTop = '10px';
+    camRollRow.style.borderTop = 'var(--stroke-soft)';
+
+    const camRollLabel = document.createElement('span');
+    camRollLabel.id = 'save-photos-camera-roll-label';
+    camRollLabel.className = 'switch-row__label';
+    camRollLabel.innerHTML = icon('image', 24);
+    const camRollText = document.createElement('span');
+    camRollText.textContent = 'Save Photos to Camera Roll';
+    camRollLabel.appendChild(camRollText);
+
+    const camRollOn = settings.savePhotosToCameraRoll !== false;
+    const camRollSwitch = document.createElement('button');
+    camRollSwitch.type = 'button';
+    camRollSwitch.className = 'switch';
+    camRollSwitch.setAttribute('role', 'switch');
+    camRollSwitch.setAttribute('aria-checked', String(camRollOn));
+    camRollSwitch.setAttribute('aria-labelledby', camRollLabel.id);
+    camRollSwitch.dataset.action = 'toggle-camera-roll-autosave';
+    camRollSwitch.innerHTML = '<span class="switch__track"><span class="switch__thumb"></span></span>';
+    camRollSwitch.addEventListener('click', () => {
+      playPop();
+      const next = updateSettings({ savePhotosToCameraRoll: !camRollOn });
+      onSettingsChanged?.(next);
+      announceDrawer(`Save photos to camera roll ${!camRollOn ? 'enabled' : 'disabled'}`);
+      renderDrawerContent();
+    });
+
+    camRollRow.append(camRollLabel, camRollSwitch);
+
+    const camRollHint = document.createElement('p');
+    camRollHint.className = 'settings-group__hint';
+    camRollHint.textContent =
+      'Saves both the real color photo and the thermal print copy to your Camera Roll when taking photos in the app.';
+
+    g4.append(camRollRow, camRollHint);
+
     // =====================================================================
     // GROUP 5: Printer & Diagnostics
     // =====================================================================

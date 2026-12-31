@@ -93,6 +93,12 @@ test('guardrails: daily limits, bonus tickets, cooldown, and backward clock skew
   assert.equal(verifyMathChallenge(ch, String(ch.answer + 1)), false);
   assert.equal(verifyMathChallenge(ch, 'abc'), false);
 
+  // Camera Roll auto-save defaults to true and persists toggling
+  assert.equal(getSettings().savePhotosToCameraRoll, true);
+  updateSettings({ savePhotosToCameraRoll: false });
+  assert.equal(getSettings().savePhotosToCameraRoll, false);
   resetSettings();
+  assert.equal(getSettings().savePhotosToCameraRoll, true);
+
   resetDailyUsage();
 });

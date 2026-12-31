@@ -84,6 +84,7 @@ export function createPreviewModal({
   onToast,
   onOpenParentGate,
   onSavedToBox,
+  onPrinted,
 } = {}) {
   if (!dialogEl) {
     throw new Error('createPreviewModal requires a dialogEl element');
@@ -337,6 +338,11 @@ export function createPreviewModal({
           }
         } catch (saveErr) {
           console.warn('Could not save printed sticker to Sticker Box:', saveErr);
+        }
+        try {
+          onPrinted?.(frozenCanvas, { ...sessionMeta });
+        } catch (printHookErr) {
+          console.warn('onPrinted hook error:', printHookErr);
         }
       }
 

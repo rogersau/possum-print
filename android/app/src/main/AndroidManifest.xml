@@ -53,8 +53,11 @@
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="30" />
 
-    <!-- Photo Booth Camera -->
+    <!-- Photo Booth Camera & legacy Android <= 9 Camera Roll write fallback -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- Optional hardware features so tablets & devices without BLE/camera can still install -->
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
